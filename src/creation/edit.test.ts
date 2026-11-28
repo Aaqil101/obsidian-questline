@@ -29,6 +29,12 @@ function fields(overrides: Partial<ResolvedFields> = {}): ResolvedFields {
 		subtitle: null,
 		projectClass: null,
 		created: null,
+		started: null,
+		completed: null,
+		waitingSince: null,
+		onHoldSince: null,
+		waitingFor: null,
+		onHoldReason: null,
 		aliases: [],
 		progress: null,
 		target: null,
@@ -128,9 +134,34 @@ describe('projectEditDraft', () => {
 				{ path: 'goals/Beta.md', name: 'Beta', display: undefined },
 			],
 			status: 'In Progress',
+			statusReason: '',
 			author: 'Aaqil, Sam',
 			subtitle: 'Ship it',
 		});
+	});
+
+	it('prefills the reason for a parked project', () => {
+		const waiting = project('projects/hero.md', 'Hero', {
+			status: 'Waiting',
+			waitingSince: '2026-01-01',
+			waitingFor: 'Client feedback',
+		});
+		const onHold = project('projects/budget.md', 'Budget', {
+			status: 'On Hold',
+			onHoldSince: '2026-01-01',
+			onHoldReason: 'Budget review',
+		});
+		const config = {
+			waitingStatus: 'Waiting',
+			onHoldStatus: 'On Hold',
+		};
+
+		expect(projectEditDraft(waiting, [], config).statusReason).toBe(
+			'Client feedback',
+		);
+		expect(projectEditDraft(onHold, [], config).statusReason).toBe(
+			'Budget review',
+		);
 	});
 });
 
@@ -165,6 +196,7 @@ describe('applyProjectEdit', () => {
 			title: 'One',
 			goals: [{ path: 'Alpha.md', name: 'Alpha' }],
 			status: 'Done',
+			statusReason: '',
 			author: '',
 			subtitle: '',
 		});
@@ -178,6 +210,7 @@ describe('applyProjectEdit', () => {
 				{ path: 'Beta.md', name: 'Beta' },
 			],
 			status: 'Done',
+			statusReason: '',
 			author: 'Aaqil, Sam',
 			subtitle: 'Ship',
 		});
@@ -197,6 +230,7 @@ describe('applyProjectEdit', () => {
 			title: 'Project',
 			goals: [],
 			status: 'Todo',
+			statusReason: '',
 			author: '',
 			subtitle: '',
 		});
@@ -214,6 +248,7 @@ describe('applyProjectEdit', () => {
 			title: 'Project',
 			goals: [],
 			status: 'Todo',
+			statusReason: '',
 			author: 'New',
 			subtitle: '',
 		});
@@ -230,6 +265,7 @@ describe('applyProjectEdit', () => {
 				title: 'Project',
 				goals: [],
 				status: 'Todo',
+				statusReason: '',
 				author: 'Aaqil, Sam',
 				subtitle: '',
 			},

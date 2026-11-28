@@ -2,6 +2,7 @@
 import { FuzzySuggestModal, Notice, TFile, type App } from 'obsidian';
 import { goalTitle } from '../index/names';
 import type { GoalNode, ProjectNode } from '../index/types';
+import { collectJournalDates } from '../journal/collect';
 import type QuestlinePlugin from '../main';
 import { mergeAuthors, parseAuthors } from './authors';
 import { ensureAuthorNotes } from './authorNotes';
@@ -19,7 +20,9 @@ import { EditGoalModal } from './editGoalModal';
 import { EditProjectModal } from './editProjectModal';
 import { editFrontmatter } from './frontmatter';
 import { pickGoal } from './goalPicker';
+import { applyLifecycleDates } from './lifecycle';
 import { vaultPathExists } from './notes';
+import { logStatusChange } from './statusChange';
 
 function activeGoal(plugin: QuestlinePlugin): GoalNode | null {
 	const path = plugin.app.workspace.getActiveFile()?.path;
@@ -253,13 +256,42 @@ async function saveProjectEdit(
 			if (!confirmed) return;
 		}
 
+		const config = plugin.getConfig();
+		const journal = config.lifecycleDates
+			? collectJournalDates(app.vault, config)
+			: undefined;
+		const now = new Date();
+
 		await editFrontmatter(app, file, (frontmatter) => {
-			applyProjectEdit(
+			applyProjectEdit(frontmatter, draft, config.authorWikilink);
+			applyLifecycleDates(
 				frontmatter,
-				draft,
-				plugin.getConfig().authorWikilink,
+				project.fields.status,
+				draft.status,
+				config,
+				now,
+				journal,
+				draft.statusReason,
 			);
 		});
+
+		try {
+			await logStatusChange(
+				app,
+				project.path,
+				project.fields.status,
+				draft.status,
+				draft.statusReason,
+				config,
+				now,
+				journal,
+			);
+		} catch {
+			new Notice(
+				'Updated the project, but could not write its status history.',
+			);
+		}
+
 		rememberProjectAuthors(plugin, draft.author);
 		if (plugin.getConfig().authorWikilink) {
 			await ensureAuthorNotes(
@@ -282,6 +314,7 @@ async function saveProjectEdit(
 
 				return;
 			}
+
 		}
 
 		new Notice(`Updated the project ${draft.title.trim()}.`);

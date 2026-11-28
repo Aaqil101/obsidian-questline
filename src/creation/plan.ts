@@ -29,6 +29,7 @@ import {
 	type TemplateValues,
 } from '../templates/render';
 import { authorField } from './authors';
+import { parkedKind } from './lifecycle';
 
 /** Characters Obsidian or a link cannot carry, plus control characters. */
 const INVALID_NAME = /[\\/:*?"<>|#^[\]]/g;
@@ -387,12 +388,21 @@ export function planProject(
 		status,
 	};
 
+	const createdDate = journalDate(
+		formatDate(now, 'YYYY-MM-DD'),
+		context.journal,
+	);
 	const core: Record<string, unknown> = {
 		tags: [config.projectTag],
-		created: journalDate(formatDate(now, 'YYYY-MM-DD'), context.journal),
+		created: createdDate,
 		status,
 		aliases: [sanitizeName(title) || 'Untitled project'],
 	};
+	if (config.lifecycleDates) {
+		const parked = parkedKind(status, config);
+		if (parked === 'waiting') core.waiting_since = createdDate;
+		else if (parked === 'on_hold') core.on_hold_since = createdDate;
+	}
 	if (subtitle) core.subtitle = subtitle;
 	const authorValue = authorField(draft.author, config.authorWikilink);
 	if (authorValue !== null) core.author = authorValue;

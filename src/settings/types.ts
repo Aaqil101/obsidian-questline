@@ -25,6 +25,9 @@ export type GoalProjectsStyle =
 /** How tracked hours are displayed. */
 export type TrackedTimeFormat = 'decimal' | 'readable';
 
+/** Where the status history is written. */
+export type StatusLogMode = 'note' | 'file';
+
 /** How the dashboard is laid out. */
 export type DashboardStyle = 'minimal' | 'cards' | 'timeline';
 
@@ -67,6 +70,26 @@ export interface QuestlineSettings {
 	taskScopeMode: TaskScopeMode;
 	taskScopeHeading: string;
 	useTimekeep: boolean;
+	/** Write started/completed dates when a project's status changes. */
+	lifecycleDates: boolean;
+	/** Status that records the first `started` date. */
+	startedStatus: string;
+	/** Status that records and clears the `completed` date. */
+	completedStatus: string;
+	/** Status that records `waiting_since` and `waiting_for`. */
+	waitingStatus: string;
+	/** Status that records `on_hold_since` and `on_hold_reason`. */
+	onHoldStatus: string;
+	/** Days a waiting project may stay flagged. 0 disables. */
+	waitingStaleDays: number;
+	/** Days before a waiting project moves to on hold. 0 disables. */
+	waitingMoveDays: number;
+	/** Days an on-hold project may stay flagged. 0 disables. */
+	onHoldStaleDays: number;
+	/** Ask for a reason when a project enters a parked status. */
+	promptParkedReason: boolean;
+	/** Write the status history in the note or in a sibling file. */
+	statusLogMode: StatusLogMode;
 	openAfterCreate: boolean;
 	progressBarStyle: ProgressBarStyle;
 	goalProjectsStyle: GoalProjectsStyle;
@@ -115,6 +138,15 @@ export const DEFAULT_DASHBOARD_STATUSES = [
 	'Waiting',
 ];
 
+/** Statuses that carry a lifecycle date by default. */
+export const DEFAULT_STARTED_STATUS = 'In Progress';
+export const DEFAULT_COMPLETED_STATUS = 'Completed';
+export const DEFAULT_WAITING_STATUS = 'Waiting';
+export const DEFAULT_ON_HOLD_STATUS = 'On Hold';
+export const DEFAULT_WAITING_STALE_DAYS = 3;
+export const DEFAULT_WAITING_MOVE_DAYS = 7;
+export const DEFAULT_ON_HOLD_STALE_DAYS = 14;
+
 export const DEFAULT_SETTINGS: QuestlineSettings = {
 	goalFolder: DEFAULT_GOAL_FOLDER,
 	projectFolder: DEFAULT_PROJECT_FOLDER,
@@ -138,6 +170,16 @@ export const DEFAULT_SETTINGS: QuestlineSettings = {
 	taskScopeMode: 'all',
 	taskScopeHeading: 'Tasks',
 	useTimekeep: true,
+	lifecycleDates: true,
+	startedStatus: DEFAULT_STARTED_STATUS,
+	completedStatus: DEFAULT_COMPLETED_STATUS,
+	waitingStatus: DEFAULT_WAITING_STATUS,
+	onHoldStatus: DEFAULT_ON_HOLD_STATUS,
+	waitingStaleDays: DEFAULT_WAITING_STALE_DAYS,
+	waitingMoveDays: DEFAULT_WAITING_MOVE_DAYS,
+	onHoldStaleDays: DEFAULT_ON_HOLD_STALE_DAYS,
+	promptParkedReason: true,
+	statusLogMode: 'note',
 	openAfterCreate: true,
 	progressBarStyle: 'threshold',
 	goalProjectsStyle: 'minimal',
@@ -175,6 +217,26 @@ export interface QuestlineConfig {
 	progressMode: ProgressMode;
 	taskScope: TaskScope;
 	useTimekeep: boolean;
+	/** Write started/completed dates when a project's status changes. */
+	lifecycleDates: boolean;
+	/** Status that records the first `started` date. */
+	startedStatus: string;
+	/** Status that records and clears the `completed` date. */
+	completedStatus: string;
+	/** Status that records `waiting_since` and `waiting_for`. */
+	waitingStatus: string;
+	/** Status that records `on_hold_since` and `on_hold_reason`. */
+	onHoldStatus: string;
+	/** Days a waiting project may stay flagged. 0 disables. */
+	waitingStaleDays: number;
+	/** Days before a waiting project moves to on hold. 0 disables. */
+	waitingMoveDays: number;
+	/** Days an on-hold project may stay flagged. 0 disables. */
+	onHoldStaleDays: number;
+	/** Ask for a reason when a project enters a parked status. */
+	promptParkedReason: boolean;
+	/** Write the status history in the note or in a sibling file. */
+	statusLogMode: StatusLogMode;
 	openAfterCreate: boolean;
 	progressBarStyle: ProgressBarStyle;
 	goalProjectsStyle: GoalProjectsStyle;
@@ -315,6 +377,22 @@ function cleanBoardDirection(value: unknown): BoardDirection {
 		: DEFAULT_SETTINGS.boardDirection;
 }
 
+function cleanStatusLogMode(value: unknown): StatusLogMode {
+	return value === 'file' ? 'file' : 'note';
+}
+
+/** Whole days, never negative. A missing or invalid value falls back. */
+function cleanDays(value: unknown, fallback: number): number {
+	if (value === null || value === undefined || value === '') {
+		return fallback;
+	}
+
+	const number = typeof value === 'number' ? value : Number(value);
+	if (!Number.isFinite(number) || number < 0) return fallback;
+
+	return Math.floor(number);
+}
+
 function cleanTaskScope(mode: unknown, heading: unknown): TaskScope {
 	const name = typeof heading === 'string' ? heading.trim() : '';
 	if (mode !== 'heading' || !name) return ALL_TASKS;
@@ -422,6 +500,43 @@ export function resolveConfig(
 		progressMode: cleanProgressMode(stored.progressMode),
 		taskScope: cleanTaskScope(stored.taskScopeMode, stored.taskScopeHeading),
 		useTimekeep: cleanBoolean(stored.useTimekeep, DEFAULT_SETTINGS.useTimekeep),
+		lifecycleDates: cleanBoolean(
+			stored.lifecycleDates,
+			DEFAULT_SETTINGS.lifecycleDates,
+		),
+		startedStatus: cleanText(
+			stored.startedStatus,
+			DEFAULT_STARTED_STATUS,
+		),
+		completedStatus: cleanText(
+			stored.completedStatus,
+			DEFAULT_COMPLETED_STATUS,
+		),
+		waitingStatus: cleanText(
+			stored.waitingStatus,
+			DEFAULT_WAITING_STATUS,
+		),
+		onHoldStatus: cleanText(
+			stored.onHoldStatus,
+			DEFAULT_ON_HOLD_STATUS,
+		),
+		waitingStaleDays: cleanDays(
+			stored.waitingStaleDays,
+			DEFAULT_WAITING_STALE_DAYS,
+		),
+		waitingMoveDays: cleanDays(
+			stored.waitingMoveDays,
+			DEFAULT_WAITING_MOVE_DAYS,
+		),
+		onHoldStaleDays: cleanDays(
+			stored.onHoldStaleDays,
+			DEFAULT_ON_HOLD_STALE_DAYS,
+		),
+		promptParkedReason: cleanBoolean(
+			stored.promptParkedReason,
+			DEFAULT_SETTINGS.promptParkedReason,
+		),
+		statusLogMode: cleanStatusLogMode(stored.statusLogMode),
 		openAfterCreate: cleanBoolean(
 			stored.openAfterCreate,
 			DEFAULT_SETTINGS.openAfterCreate,
@@ -462,7 +577,12 @@ export function appearanceChanged(
 		next.boardDirection !== previous.boardDirection ||
 		!sameStrings(next.dashboardStatuses, previous.dashboardStatuses) ||
 		next.skipControlsToBoard !== previous.skipControlsToBoard ||
-		!sameStrings(next.goalCategories, previous.goalCategories)
+		!sameStrings(next.goalCategories, previous.goalCategories) ||
+		next.waitingStatus !== previous.waitingStatus ||
+		next.onHoldStatus !== previous.onHoldStatus ||
+		next.waitingStaleDays !== previous.waitingStaleDays ||
+		next.waitingMoveDays !== previous.waitingMoveDays ||
+		next.onHoldStaleDays !== previous.onHoldStaleDays
 	);
 }
 

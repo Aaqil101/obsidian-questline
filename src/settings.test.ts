@@ -53,6 +53,16 @@ describe('resolveConfig', () => {
 		expect(config.progressMode).toBe('auto');
 		expect(config.taskScope).toEqual({ type: 'all' });
 		expect(config.useTimekeep).toBe(true);
+		expect(config.lifecycleDates).toBe(true);
+		expect(config.startedStatus).toBe('In Progress');
+		expect(config.completedStatus).toBe('Completed');
+		expect(config.waitingStatus).toBe('Waiting');
+		expect(config.onHoldStatus).toBe('On Hold');
+		expect(config.waitingStaleDays).toBe(3);
+		expect(config.waitingMoveDays).toBe(7);
+		expect(config.onHoldStaleDays).toBe(14);
+		expect(config.promptParkedReason).toBe(true);
+		expect(config.statusLogMode).toBe('note');
 		expect(config.openAfterCreate).toBe(true);
 		expect(config.progressBarStyle).toBe('threshold');
 		expect(config.goalProjectsStyle).toBe('minimal');
@@ -62,6 +72,90 @@ describe('resolveConfig', () => {
 		expect(config.projectsStyle).toBe('board');
 		expect(config.boardDirection).toBe('horizontal');
 		expect(config.skipControlsToBoard).toBe(false);
+	});
+
+	it('cleans parked settings and the status log mode', () => {
+		expect(
+			resolveConfig({
+				waitingStatus: 'Blocked',
+				onHoldStatus: 'Paused',
+				waitingStaleDays: 5,
+				waitingMoveDays: 10,
+				onHoldStaleDays: 30,
+				promptParkedReason: false,
+				statusLogMode: 'file',
+			}),
+		).toMatchObject({
+			waitingStatus: 'Blocked',
+			onHoldStatus: 'Paused',
+			waitingStaleDays: 5,
+			waitingMoveDays: 10,
+			onHoldStaleDays: 30,
+			promptParkedReason: false,
+			statusLogMode: 'file',
+		});
+
+		expect(
+			resolveConfig({
+				waitingStatus: '  ',
+				onHoldStatus: '',
+				waitingStaleDays: -5,
+				waitingMoveDays: -1,
+				onHoldStaleDays: -2,
+				statusLogMode: 'elsewhere' as unknown as 'note',
+			}),
+		).toMatchObject({
+			waitingStatus: 'Waiting',
+			onHoldStatus: 'On Hold',
+			waitingStaleDays: 3,
+			waitingMoveDays: 7,
+			onHoldStaleDays: 14,
+			statusLogMode: 'note',
+		});
+
+		expect(
+			resolveConfig({ waitingMoveDays: '10' as unknown as number }),
+		).toMatchObject({ waitingMoveDays: 10 });
+		expect(
+			resolveConfig({ waitingMoveDays: null as unknown as number }),
+		).toMatchObject({ waitingMoveDays: 7 });
+		expect(
+			resolveConfig({
+				waitingStaleDays: 0,
+				waitingMoveDays: 0,
+				onHoldStaleDays: 0,
+			}),
+		).toMatchObject({
+			waitingStaleDays: 0,
+			waitingMoveDays: 0,
+			onHoldStaleDays: 0,
+		});
+	});
+
+	it('keeps configured lifecycle statuses and cleans invalid values', () => {
+		expect(
+			resolveConfig({
+				startedStatus: 'Active',
+				completedStatus: 'Done',
+				lifecycleDates: false,
+			}),
+		).toMatchObject({
+			lifecycleDates: false,
+			startedStatus: 'Active',
+			completedStatus: 'Done',
+		});
+
+		expect(
+			resolveConfig({
+				startedStatus: '   ',
+				completedStatus: '   ',
+				lifecycleDates: 'yes' as unknown as boolean,
+			}),
+		).toMatchObject({
+			lifecycleDates: true,
+			startedStatus: 'In Progress',
+			completedStatus: 'Completed',
+		});
 	});
 
 	it('uses the reference lanes in order by default', () => {

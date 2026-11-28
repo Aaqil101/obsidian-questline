@@ -1,0 +1,243 @@
+import { describe, expect, it } from 'vitest';
+import type { JournalDates } from '../journal/dates';
+import {
+	appendToListLog,
+	appendToNoteLog,
+	formatLogTimestamp,
+	formatStatusLogLine,
+	statusLogFileContent,
+	statusLogPathFor,
+	statusLogRename,
+} from './statusLog';
+
+const NOW = new Date(2026, 10, 27, 14, 32, 5);
+const LINE = '- [at:: 2026-11-27 14:32:05] [status:: Waiting]';
+const JOURNAL: JournalDates = {
+	names: new Set(['2026-11-27']),
+	today: '2026-11-27',
+};
+
+describe('formatLogTimestamp', () => {
+	it('writes a local date and time with seconds', () => {
+		expect(formatLogTimestamp(NOW)).toBe('2026-11-27 14:32:05');
+	});
+
+	it('links the date when the daily note exists', () => {
+		expect(formatLogTimestamp(NOW, JOURNAL)).toBe(
+			'[[2026-11-27]] 14:32:05',
+		);
+	});
+});
+
+describe('formatStatusLogLine', () => {
+	it('writes Dataview bracket fields', () => {
+		expect(
+			formatStatusLogLine(NOW, 'Todo', 'Waiting', 'Client feedback'),
+		).toBe(
+			'- [at:: 2026-11-27 14:32:05] [prev:: Todo] [status:: Waiting] [reason:: Client feedback]',
+		);
+	});
+
+	it('omits prev and reason when they are blank', () => {
+		expect(formatStatusLogLine(NOW, null, 'In Progress', '')).toBe(
+			'- [at:: 2026-11-27 14:32:05] [status:: In Progress]',
+		);
+	});
+
+	it('names the no-status lane', () => {
+		expect(formatStatusLogLine(NOW, 'Waiting', '', null)).toContain(
+			'[status:: No status]',
+		);
+	});
+
+	it('keeps brackets and newlines from breaking the fields', () => {
+		const line = formatStatusLogLine(
+			NOW,
+			'Todo [x]',
+			'Waiting',
+			'Client\nfeedback ]',
+		);
+
+		expect(line).toBe(
+			'- [at:: 2026-11-27 14:32:05] [prev:: Todo (x)] [status:: Waiting] [reason:: Client feedback )]',
+		);
+	});
+
+	it('links the date when the daily note exists', () => {
+		expect(
+			formatStatusLogLine(
+				NOW,
+				'Todo',
+				'Waiting',
+				'Client',
+				JOURNAL,
+			),
+		).toBe(
+			'- [at:: [[2026-11-27]] 14:32:05] [prev:: Todo] [status:: Waiting] [reason:: Client]',
+		);
+	});
+});
+
+describe('appendToNoteLog', () => {
+	it('creates the managed block above the body', () => {
+		expect(appendToNoteLog('Body\n', LINE)).toBe(
+			`%% questline:status\n${LINE}\n%%\n\nBody\n`,
+		);
+	});
+
+	it('keeps multi-line frontmatter intact', () => {
+		const content = [
+			'---',
+			'waiting_for: |-',
+			'  line one',
+			'  line two',
+			'---',
+			'',
+			'Body',
+		].join('\n');
+
+		expect(appendToNoteLog(content, LINE)).toBe(
+			`---\nwaiting_for: |-\n  line one\n  line two\n---\n\n%% questline:status\n${LINE}\n%%\n\nBody\n`,
+		);
+	});
+
+	it('places the block directly under the frontmatter', () => {
+		const content = '---\ntags: project\n---\n\nBody\n';
+
+		expect(appendToNoteLog(content, LINE)).toBe(
+			`---\ntags: project\n---\n\n%% questline:status\n${LINE}\n%%\n\nBody\n`,
+		);
+	});
+
+	it('appends inside an existing block', () => {
+		const content = `---\ntags: project\n---\n\n%% questline:status\n- [at:: old]\n%%\n\nBody\n`;
+
+		expect(appendToNoteLog(content, LINE)).toBe(
+			`---\ntags: project\n---\n\n%% questline:status\n- [at:: old]\n${LINE}\n%%\n\nBody\n`,
+		);
+	});
+
+	it('keeps earlier entries when the block moves', () => {
+		const content = [
+			'---',
+			'tags: project',
+			'---',
+			'',
+			'%% questline:status',
+			'- [at:: 2026-11-28 06:13:22] [prev:: In Progress] [status:: Waiting] [reason:: Testing]',
+			'%% ',
+			'',
+		].join('\n');
+		const next =
+			'- [at:: 2026-11-28 06:20:00] [prev:: Waiting] [status:: In Progress]';
+		const result = appendToNoteLog(content, next);
+
+		expect(result).toContain('2026-11-28 06:13:22');
+		expect(result).toContain('2026-11-28 06:20:00');
+		expect(result.indexOf('06:13:22')).toBeLessThan(
+			result.indexOf('06:20:00'),
+		);
+	});
+
+	it('moves an older block from the end to the frontmatter', () => {
+		const content = `---\ntags: project\n---\n\nBody\n\n%% questline:status\n- [at:: old]\n%%\n`;
+
+		expect(appendToNoteLog(content, LINE)).toBe(
+			`---\ntags: project\n---\n\n%% questline:status\n- [at:: old]\n${LINE}\n%%\n\nBody\n`,
+		);
+	});
+
+	it('appends to an empty block', () => {
+		expect(appendToNoteLog('%% questline:status\n%%\n', LINE)).toBe(
+			`%% questline:status\n${LINE}\n%%\n`,
+		);
+	});
+
+	it('leaves other comments alone', () => {
+		const content = '%% keep this %%\n\nBody\n';
+		const result = appendToNoteLog(content, LINE);
+
+		expect(result).toContain('%% keep this %%');
+		expect(result).toContain(LINE);
+	});
+
+	it('does not duplicate the same line', () => {
+		const once = appendToNoteLog('Body', LINE);
+
+		expect(appendToNoteLog(once, LINE)).toBe(once);
+	});
+
+	it('starts a fresh block when the old one never closes', () => {
+		const result = appendToNoteLog(
+			'%% questline:status\n- [at:: old]\n',
+			LINE,
+		);
+
+		expect(result.startsWith(`%% questline:status\n${LINE}\n%%`)).toBe(
+			true,
+		);
+	});
+});
+
+describe('appendToListLog', () => {
+	it('appends after the heading blank line', () => {
+		expect(appendToListLog('# Status log\n\n', LINE)).toBe(
+			`# Status log\n\n${LINE}\n`,
+		);
+	});
+
+	it('appends directly after the previous entry', () => {
+		expect(appendToListLog(`# Status log\n\n- [at:: old]\n`, LINE)).toBe(
+			`# Status log\n\n- [at:: old]\n${LINE}\n`,
+		);
+	});
+
+	it('does not duplicate the same line', () => {
+		const once = appendToListLog('# Status log\n\n', LINE);
+
+		expect(appendToListLog(once, LINE)).toBe(once);
+	});
+});
+
+describe('statusLogPathFor', () => {
+	it('places the log beside its project note', () => {
+		expect(statusLogPathFor('projects/Hero - Test.md')).toBe(
+			'projects/Hero - Test.status-log.md',
+		);
+		expect(statusLogPathFor('Hero.md')).toBe('Hero.status-log.md');
+		expect(statusLogPathFor('Name/Name.md')).toBe(
+			'Name/Name.status-log.md',
+		);
+	});
+
+	it('normalizes Windows separators', () => {
+		expect(statusLogPathFor('projects\\Hero.md')).toBe(
+			'projects/Hero.status-log.md',
+		);
+	});
+});
+
+describe('statusLogFileContent', () => {
+	it('writes the log type and a project link', () => {
+		const content = statusLogFileContent('projects/Hero - Test.md');
+
+		expect(content).toContain('type: questline-status-log');
+		expect(content).toContain('project: "[[projects/Hero - Test]]"');
+		expect(content).toContain('# Status log');
+	});
+});
+
+describe('statusLogRename', () => {
+	it('moves the sibling log with its project', () => {
+		expect(
+			statusLogRename('projects/Old.md', 'projects/New.md'),
+		).toEqual({
+			from: 'projects/Old.status-log.md',
+			to: 'projects/New.status-log.md',
+		});
+	});
+
+	it('returns null when the path is unchanged', () => {
+		expect(statusLogRename('projects/Hero.md', 'projects/Hero.md')).toBeNull();
+	});
+});

@@ -37,6 +37,18 @@ export interface ResolvedFields {
 	subtitle: string | null;
 	projectClass: string | null;
 	created: string | null;
+	/** Date the project first entered its started status. */
+	started: string | null;
+	/** Date the project last entered its completed status. */
+	completed: string | null;
+	/** Date the project entered its waiting status. */
+	waitingSince: string | null;
+	/** Date the project entered its on-hold status. */
+	onHoldSince: string | null;
+	/** Reason stored when the project entered its waiting status. */
+	waitingFor: string | null;
+	/** Reason stored when the project entered its on-hold status. */
+	onHoldReason: string | null;
 	aliases: string[];
 	/** Manual progress fields; legacy Dataview expressions resolve to null. */
 	progress: number | null;
@@ -255,6 +267,12 @@ export function resolveNote(
 		subtitle: text('subtitle'),
 		projectClass,
 		created: text('created'),
+		started: text('started'),
+		completed: text('completed'),
+		waitingSince: text('waiting_since'),
+		onHoldSince: text('on_hold_since'),
+		waitingFor: list(['waiting_for']).join('\n') || null,
+		onHoldReason: list(['on_hold_reason']).join('\n') || null,
 		aliases: list(['aliases', 'alias']),
 		progress: numbers('progress'),
 		target: numbers('target'),

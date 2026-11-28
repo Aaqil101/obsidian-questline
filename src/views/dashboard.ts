@@ -9,6 +9,11 @@ import {
 } from 'obsidian';
 import { openGoalModal, openProjectModal } from '../creation/commands';
 import { openGoalEditor, openProjectEditor } from '../creation/editCommands';
+import { applyLifecycleDates } from '../creation/lifecycle';
+import {
+	decideParkedReason,
+	logStatusChange,
+} from '../creation/statusChange';
 import { collectJournalDates } from '../journal/collect';
 import { journalDate, type JournalDates } from '../journal/dates';
 import type QuestlinePlugin from '../main';
@@ -37,11 +42,13 @@ import { describeDue, type ProjectGoalLink } from './model';
 import { revealOrOpen } from './open';
 import {
 	activeGoals,
+	activeProjects,
 	dashboardData,
 	dashboardStatusOptions,
 	dueUrgency,
 	goalOverviewItems,
 	groupGoalsByCategory,
+	parkedProjects,
 	projectOverviewItems,
 	projectsWithStatuses,
 	timelineBuckets,
@@ -50,6 +57,7 @@ import {
 	type DueUrgency,
 	type GoalOverviewItem,
 	type OverviewStat,
+	type ParkedInfo,
 	type ProjectOverviewItem,
 } from './overview';
 import {
@@ -66,6 +74,7 @@ import { countLabel, renderEmpty, renderProgressRow } from './render';
 import { renderAuthors } from './authors';
 import {
 	renderProjectActions,
+	setProjectStatus,
 	type ProjectActionContext,
 } from './projectActions';
 import {
@@ -235,6 +244,22 @@ function addMetaItem(
 	const iconEl = item.createSpan({ cls: 'questline-dashboard-meta-icon' });
 	setIcon(iconEl, icon);
 	item.createSpan({ text });
+}
+
+/** Show a stored date without its journal-link brackets. */
+function lifecycleDateText(value: string): string {
+	const link = /^\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]$/.exec(value.trim());
+
+	return (link?.[1] ?? value).trim();
+}
+
+/** `Waiting 12 days` / `On hold today`. */
+function parkedAgeText(parked: ParkedInfo): string {
+	const label = parked.kind === 'waiting' ? 'Waiting' : 'On hold';
+	if (parked.days === null) return label;
+	if (parked.days === 0) return `${label} today`;
+
+	return `${label} ${parked.days} ${parked.days === 1 ? 'day' : 'days'}`;
 }
 
 function renderStatCards(
@@ -1299,6 +1324,7 @@ export class QuestlineDashboardView extends ItemView {
 		return {
 			plugin: this.plugin,
 			statuses: config.projectStatuses,
+			startedStatus: config.startedStatus,
 			onEdit: (path) => {
 				this.editProjectAt(path);
 			},
@@ -1520,9 +1546,18 @@ export class QuestlineDashboardView extends ItemView {
 			data.goals.length === 0,
 			config,
 		);
+		const visible = projectsWithStatuses(
+			data.projects,
+			config.dashboardStatuses,
+		);
+		this.renderParkedSection(
+			containerEl,
+			parkedProjects(visible),
+			config,
+		);
 		this.renderProjectTable(
 			containerEl,
-			projectsWithStatuses(data.projects, config.dashboardStatuses),
+			activeProjects(visible),
 			config,
 		);
 	}
@@ -1547,11 +1582,16 @@ export class QuestlineDashboardView extends ItemView {
 		renderStatCards(containerEl, data.stats);
 		this.renderAttention(containerEl, data.attention);
 		this.renderGoals(containerEl, data.goals, config);
-		this.renderProjects(
+		const visible = projectsWithStatuses(
+			data.projects,
+			config.dashboardStatuses,
+		);
+		this.renderParkedSection(
 			containerEl,
-			projectsWithStatuses(data.projects, config.dashboardStatuses),
+			parkedProjects(visible),
 			config,
 		);
+		this.renderProjects(containerEl, activeProjects(visible), config);
 	}
 
 	private renderTimeline(
@@ -1633,9 +1673,18 @@ export class QuestlineDashboardView extends ItemView {
 			}
 		}
 
+		const visible = projectsWithStatuses(
+			data.projects,
+			config.dashboardStatuses,
+		);
+		this.renderParkedSection(
+			containerEl,
+			parkedProjects(visible),
+			config,
+		);
 		this.renderTimelineProjects(
 			containerEl,
-			projectsWithStatuses(data.projects, config.dashboardStatuses),
+			activeProjects(visible),
 			config,
 		);
 	}
@@ -2419,6 +2468,96 @@ export class QuestlineDashboardView extends ItemView {
 		}
 	}
 
+	private renderParkedSection(
+		containerEl: HTMLElement,
+		projects: readonly ProjectOverviewItem[],
+		config: QuestlineConfig,
+	): void {
+		if (projects.length === 0) return;
+
+		const section = this.renderSection(
+			containerEl,
+			'Parked',
+			projects.length,
+		);
+		section.addClass('questline-dashboard-parked');
+		const list = section.createDiv({
+			cls: 'questline-dashboard-parked-list',
+		});
+
+		for (const project of projects) {
+			this.renderParkedCard(list, project, config);
+		}
+	}
+
+	private renderParkedCard(
+		containerEl: HTMLElement,
+		project: ProjectOverviewItem,
+		config: QuestlineConfig,
+	): void {
+		const parked = project.parked;
+		if (!parked) return;
+
+		const card = containerEl.createDiv({
+			cls:
+				'questline-parked-card ' +
+				statusClass(project.status) +
+				(parked.stale ? ' is-stale' : ''),
+		});
+		const main = card.createDiv({ cls: 'questline-parked-main' });
+		main.createSpan({
+			cls: `questline-dashboard-status ${statusClass(project.status)}`,
+			text: parked.label,
+		});
+		const name = this.noteLink(
+			main,
+			project.path,
+			`Open project ${project.name}`,
+			'questline-parked-name',
+		);
+		name.setText(project.name);
+		main.createSpan({
+			cls: 'questline-parked-age',
+			text: parkedAgeText(parked),
+		});
+		if (parked.stale) {
+			main.createSpan({
+				cls: 'questline-parked-stale',
+				text: 'Stale',
+			});
+		}
+
+		if (parked.reason) {
+			card.createDiv({
+				cls: 'questline-parked-reason',
+				text: parked.reason,
+			});
+		}
+
+		const actions = card.createDiv({ cls: 'questline-parked-actions' });
+		const resume = actions.createEl('button', {
+			cls: 'questline-parked-resume',
+			text: 'Resume',
+			attr: { type: 'button' },
+		});
+		resume.addEventListener('click', (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			void setProjectStatus(
+				this.plugin,
+				project.path,
+				project.name,
+				project.status,
+				config.startedStatus,
+			);
+		});
+		renderProjectActions(
+			actions,
+			project,
+			this.projectActionContext(config),
+		);
+	}
+
 	private renderProjectsBoard(
 		containerEl: HTMLElement,
 		projects: readonly ProjectOverviewItem[],
@@ -2597,6 +2736,13 @@ export class QuestlineDashboardView extends ItemView {
 				meta,
 				'clock',
 				`${formatTrackedHours(project.hours, config.trackedTimeFormat)} tracked`,
+			);
+		}
+		if (project.completed && fullMeta) {
+			addMetaItem(
+				meta,
+				'check-circle',
+				`Completed ${lifecycleDateText(project.completed)}`,
 			);
 		}
 
@@ -3110,14 +3256,62 @@ export class QuestlineDashboardView extends ItemView {
 			return;
 		}
 
+		const nextStatus = kind === 'project' ? (patch.set.status ?? '') : '';
+		const config = this.plugin.getConfig();
+
 		this.boardWritePending = true;
 		try {
+			let reason: string | null = null;
+			if (kind === 'project') {
+				const decision = await decideParkedReason(
+					this.plugin.app,
+					drag.name,
+					config,
+					drag.lane,
+					nextStatus,
+				);
+				if (!decision.proceed) return;
+
+				reason = decision.reason;
+			}
+
+			const now = new Date();
 			await this.plugin.app.fileManager.processFrontMatter(
 				file,
 				(frontmatter: Record<string, unknown>) => {
 					applyBoardMove(frontmatter, patch);
+					if (kind === 'project') {
+						applyLifecycleDates(
+							frontmatter,
+							drag.lane,
+							nextStatus,
+							config,
+							now,
+							this.journal,
+							reason,
+						);
+					}
 				},
 			);
+
+			if (kind === 'project') {
+				try {
+					await logStatusChange(
+						this.plugin.app,
+						drag.path,
+						drag.lane,
+						nextStatus,
+						reason,
+						config,
+						now,
+						this.journal,
+					);
+				} catch {
+					new Notice(
+						'Moved the project, but could not write its status history.',
+					);
+				}
+			}
 		} catch {
 			new Notice(`Could not move the ${kind}.`);
 		} finally {

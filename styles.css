@@ -2467,3 +2467,82 @@
 	clip: rect(0 0 0 0);
 	white-space: nowrap;
 }
+
+/* Parked projects */
+
+.questline-dashboard-parked-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.questline-parked-card {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 10px 12px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	background-color: var(--background-secondary);
+}
+
+.questline-parked-card.is-stale {
+	border-left: 3px solid var(--color-orange);
+}
+
+.questline-parked-main {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.questline-parked-name {
+	font-weight: 600;
+}
+
+.questline-parked-age {
+	margin-left: auto;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.questline-parked-stale {
+	padding: 0 6px;
+	border-radius: var(--radius-s);
+	background-color: color-mix(in srgb, var(--color-orange) 18%, transparent);
+	color: var(--color-orange);
+	font-size: var(--font-ui-smaller);
+	font-weight: 600;
+}
+
+.questline-parked-reason {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	white-space: pre-line;
+}
+
+.questline-parked-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.questline-parked-resume {
+	display: inline-flex;
+	align-items: center;
+	padding: 4px 10px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background-color: var(--background-primary);
+	color: var(--text-normal);
+	font-size: var(--font-ui-smaller);
+	cursor: pointer;
+}
+
+.questline-parked-resume:hover,
+.questline-parked-resume:focus-visible {
+	border-color: var(--background-modifier-border-hover);
+	background-color: var(--background-modifier-hover);
+}

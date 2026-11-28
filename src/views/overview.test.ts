@@ -11,6 +11,7 @@ import { DEFAULT_CONFIG } from '../settings/types';
 import type { DueInfo } from './model';
 import {
 	activeGoals,
+	activeProjects,
 	attentionItems,
 	categoryRank,
 	dashboardStatusOptions,
@@ -19,6 +20,7 @@ import {
 	groupGoalsByCategory,
 	inProgressProjects,
 	overviewStats,
+	parkedProjects,
 	projectOverviewItems,
 	projectsWithStatuses,
 	timelineBuckets,
@@ -424,6 +426,9 @@ describe('inProgressProjects', () => {
 		subtitle: null,
 		authors: [],
 		status,
+		started: null,
+		completed: null,
+		parked: null,
 		counts: { completed: 0, total: 0, percent: 0 },
 		goals: [],
 		hours: null,
@@ -483,6 +488,119 @@ describe('inProgressProjects', () => {
 			'Custom',
 			'No status',
 		]);
+	});
+});
+
+describe('parked projects', () => {
+	const active = project('projects/Site.md', 'Site', 'In Progress');
+	const waiting = project('projects/Hero.md', 'Hero', 'Waiting', null, {
+		waiting_since: '2025-12-20',
+		waiting_for: 'Client feedback',
+	});
+	const onHold = project('projects/Budget.md', 'Budget', 'On Hold', null, {
+		on_hold_since: '2025-12-01',
+		on_hold_reason: 'Q1 review',
+	});
+
+	const items = (
+		config = DEFAULT_CONFIG,
+	): ProjectOverviewItem[] =>
+		projectOverviewItems(
+			indexOf([], [active, waiting, onHold], []),
+			config,
+			NOW,
+		);
+
+	it('computes age, reason, and staleness', () => {
+		const [budget, hero, site] = items({
+			...DEFAULT_CONFIG,
+			waitingStaleDays: 20,
+			onHoldStaleDays: 30,
+		});
+
+		expect(hero?.parked).toEqual({
+			kind: 'waiting',
+			label: 'Waiting',
+			since: '2025-12-20',
+			days: 12,
+			reason: 'Client feedback',
+			stale: false,
+		});
+		expect(budget?.parked).toEqual({
+			kind: 'on_hold',
+			label: 'On Hold',
+			since: '2025-12-01',
+			days: 31,
+			reason: 'Q1 review',
+			stale: true,
+		});
+		expect(site?.parked).toBeNull();
+	});
+
+	it('uses separate waiting and on-hold thresholds', () => {
+		const [budget, hero] = items({
+			...DEFAULT_CONFIG,
+			waitingStaleDays: 10,
+			onHoldStaleDays: 40,
+		});
+
+		expect(hero?.parked?.stale).toBe(true);
+		expect(budget?.parked?.stale).toBe(false);
+	});
+
+	it('allows the stale threshold to be disabled', () => {
+		const budget = items({
+			...DEFAULT_CONFIG,
+			waitingStaleDays: 0,
+			onHoldStaleDays: 0,
+		}).find((entry) => entry.name === 'Budget');
+
+		expect(budget?.parked?.stale).toBe(false);
+	});
+
+	it('leaves the age unknown when the date is missing', () => {
+		const noDate = project('projects/NoDate.md', 'NoDate', 'Waiting', null, {
+			waiting_for: 'No date yet',
+		});
+		const [entry] = projectOverviewItems(
+			indexOf([], [noDate], []),
+			DEFAULT_CONFIG,
+			NOW,
+		);
+
+		expect(entry?.parked).toMatchObject({
+			days: null,
+			stale: false,
+		});
+	});
+
+	it('splits parked and active projects', () => {
+		const list = items();
+
+		expect(parkedProjects(list).map((entry) => entry.name)).toEqual([
+			'Budget',
+			'Hero',
+		]);
+		expect(activeProjects(list).map((entry) => entry.name)).toEqual([
+			'Site',
+		]);
+	});
+
+	it('adds stale parked work to attention', () => {
+		const attention = attentionItems([], items());
+
+		expect(attention).toContainEqual({
+			kind: 'parked-stale',
+			path: 'projects/Budget.md',
+			name: 'Budget',
+			detail: 'On Hold 31 days — Q1 review',
+		});
+		expect(attention).toContainEqual({
+			kind: 'parked-stale',
+			path: 'projects/Hero.md',
+			name: 'Hero',
+			detail: 'Waiting 12 days — Client feedback',
+		});
 	});
 });
 

@@ -367,6 +367,35 @@ describe('planProject', () => {
 		);
 	});
 
+	it('dates a project created directly as a parked status', () => {
+		const waiting = planProject(
+			projectDraft({ status: 'Waiting' }),
+			context(),
+			{ template: null },
+		);
+		const onHold = planProject(
+			projectDraft({ status: 'On Hold' }),
+			context(),
+			{ template: null },
+		);
+
+		expect(waiting.note.frontmatter.waiting_since).toBe('2026-11-22');
+		expect(onHold.note.frontmatter.on_hold_since).toBe('2026-11-22');
+	});
+
+	it('does not date parked projects when lifecycle dates are off', () => {
+		const plan = planProject(
+			projectDraft({ status: 'Waiting' }),
+			{
+				...context(),
+				config: { ...CONFIG, lifecycleDates: false },
+			},
+			{ template: null },
+		);
+
+		expect(plan.note.frontmatter.waiting_since).toBeUndefined();
+	});
+
 	it('writes authors as wikilinks when enabled', () => {
 		const plan = planProject(
 			projectDraft({ author: 'Aaqil, Sam' }),

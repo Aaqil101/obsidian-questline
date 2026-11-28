@@ -309,6 +309,79 @@ describe('resolveNote', () => {
 		expect(legacy.start).toBeNull();
 	});
 
+	it('reads lifecycle dates from frontmatter or inline fields', () => {
+		const frontmatter = resolveNote({
+			path: 'project.md',
+			frontmatter: {
+				tags: 'project',
+				status: 'Completed',
+				started: '2026-01-01',
+				completed: '2026-02-01',
+			},
+			body: '',
+		});
+		const inline = resolveNote({
+			path: 'legacy.md',
+			frontmatter: { tags: 'project', status: 'Completed' },
+			body: 'started:: 2025-01-01\ncompleted:: 2025-02-01',
+		});
+
+		expect(frontmatter.started).toBe('2026-01-01');
+		expect(frontmatter.completed).toBe('2026-02-01');
+		expect(inline.started).toBe('2025-01-01');
+		expect(inline.completed).toBe('2025-02-01');
+	});
+
+	it('reads parked dates and reasons from frontmatter or inline fields', () => {
+		const frontmatter = resolveNote({
+			path: 'project.md',
+			frontmatter: {
+				tags: 'project',
+				status: 'Waiting',
+				waiting_since: '2026-01-01',
+				waiting_for: 'Client feedback',
+				on_hold_since: '2025-12-01',
+				on_hold_reason: 'Budget',
+			},
+			body: '',
+		});
+		const inline = resolveNote({
+			path: 'legacy.md',
+			frontmatter: { tags: 'project', status: 'Waiting' },
+			body: [
+				'waiting_since:: 2025-01-01',
+				'waiting_for:: Client',
+				'on_hold_since:: 2025-02-01',
+				'on_hold_reason:: Budget',
+			].join('\n'),
+		});
+
+		expect(frontmatter.waitingSince).toBe('2026-01-01');
+		expect(frontmatter.waitingFor).toBe('Client feedback');
+		expect(frontmatter.onHoldSince).toBe('2025-12-01');
+		expect(frontmatter.onHoldReason).toBe('Budget');
+		expect(inline.waitingSince).toBe('2025-01-01');
+		expect(inline.waitingFor).toBe('Client');
+		expect(inline.onHoldSince).toBe('2025-02-01');
+		expect(inline.onHoldReason).toBe('Budget');
+	});
+
+	it('joins a multi-line reason stored as a YAML list', () => {
+		const fields = resolveNote({
+			path: 'project.md',
+			frontmatter: {
+				tags: 'project',
+				status: 'Waiting',
+				waiting_for: ['Line one', 'Line two'],
+				on_hold_reason: ['Budget', 'Approval'],
+			},
+			body: '',
+		});
+
+		expect(fields.waitingFor).toBe('Line one\nLine two');
+		expect(fields.onHoldReason).toBe('Budget\nApproval');
+	});
+
 	it('handles a missing frontmatter block and empty body without throwing', () => {
 		const fields = resolveNote({ path: 'empty.md', frontmatter: null, body: '' });
 

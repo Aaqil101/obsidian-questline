@@ -1,4 +1,6 @@
-import { Plugin, TFile, TFolder } from 'obsidian';
+import { Notice, Plugin, TFile, TFolder } from 'obsidian';
+import { autoMoveWaitingProjects } from './creation/autoMove';
+import { statusLogRename } from './creation/statusLog';
 import { QuestlineIndexService } from './index/service';
 import { createVaultReader, WINDOW_TIMERS } from './index/source';
 import type { QuestlineIndex } from './index/types';
@@ -26,6 +28,8 @@ export default class QuestlinePlugin extends Plugin {
 	settings!: QuestlineSettings;
 	private config!: QuestlineConfig;
 	private questline!: QuestlineIndexService;
+	private autoMoveRunning = false;
+	private readonly autoMoveAttempted = new Set<string>();
 
 	async onload() {
 		await this.loadSettings();
@@ -44,9 +48,43 @@ export default class QuestlinePlugin extends Plugin {
 		registerProgressBlocks(this);
 		registerDashboardView(this);
 		this.registerIndexEvents();
+		this.questline.onRefresh((index) => {
+			void this.autoMoveWaiting(index);
+		});
+		// Waiting is measured in days; an hourly pass catches projects that age
+		// past the limit while Obsidian sits idle.
+		this.registerInterval(
+			window.setInterval(() => {
+				void this.autoMoveWaiting(this.questline.getIndex());
+			}, 60 * 60 * 1000),
+		);
 		this.app.workspace.onLayoutReady(() => {
 			void this.questline.refresh();
 		});
+	}
+
+	/** Move waiting projects past the configured limit to on hold. */
+	private async autoMoveWaiting(index: QuestlineIndex): Promise<void> {
+		if (this.autoMoveRunning) return;
+
+		this.autoMoveRunning = true;
+		try {
+			const moved = await autoMoveWaitingProjects(
+				this.app,
+				index,
+				this.config,
+				this.autoMoveAttempted,
+			);
+			if (moved === 0) return;
+
+			new Notice(
+				`Moved ${moved} waiting ${
+					moved === 1 ? 'project' : 'projects'
+				} to ${this.config.onHoldStatus}.`,
+			);
+		} finally {
+			this.autoMoveRunning = false;
+		}
 	}
 
 	onunload() {
@@ -141,10 +179,40 @@ export default class QuestlinePlugin extends Plugin {
 		);
 		this.registerEvent(
 			this.app.vault.on('rename', (file, oldPath) => {
+				const wasProject =
+					this.questline.getIndex().projectByPath.has(oldPath);
 				this.questline.forget(oldPath);
-				if (file instanceof TFile && file.extension === 'md') refresh();
+				if (!(file instanceof TFile) || file.extension !== 'md') return;
+
+				if (wasProject) {
+					void this.renameProjectStatusLog(
+						oldPath,
+						file.path,
+					);
+				}
+				refresh();
 			}),
 		);
+	}
+
+	/** Keep a sibling log next to a project renamed outside the editor. */
+	private async renameProjectStatusLog(
+		oldPath: string,
+		newPath: string,
+	): Promise<void> {
+		if (this.config.statusLogMode !== 'file') return;
+
+		const move = statusLogRename(oldPath, newPath);
+		if (!move) return;
+
+		const log = this.app.vault.getAbstractFileByPath(move.from);
+		if (!(log instanceof TFile)) return;
+
+		try {
+			await this.app.fileManager.renameFile(log, move.to);
+		} catch {
+			new Notice('Questline could not rename the project status log.');
+		}
 	}
 
 	async loadSettings() {

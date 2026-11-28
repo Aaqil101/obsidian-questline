@@ -1,6 +1,9 @@
 /** Per-project open, edit, and status actions for the dashboard. */
 import { Menu, Notice, TFile, setIcon, type App } from 'obsidian';
-import { editFrontmatter, setFrontmatterKey } from '../creation/frontmatter';
+import {
+	applyProjectStatus,
+	decideParkedReason,
+} from '../creation/statusChange';
 import type QuestlinePlugin from '../main';
 import type { ProjectOverviewItem } from './overview';
 import { openOrReveal, revealOrOpen } from './open';
@@ -9,6 +12,8 @@ export interface ProjectActionContext {
 	plugin: QuestlinePlugin;
 	/** Statuses offered by the Set status menu. */
 	statuses: readonly string[];
+	/** Status written by Resume on a parked project. */
+	startedStatus?: string;
 	onEdit: (path: string) => void;
 	/** Source path for generated markdown links. */
 	sourcePath?: string;
@@ -149,10 +154,35 @@ function openActionsMenu(
 					.setTitle(status)
 					.setChecked(active)
 					.onClick(() => {
-						void setProjectStatus(app, project.path, status);
+						void setProjectStatus(
+							context.plugin,
+							project.path,
+							project.name,
+							project.status,
+							status,
+						);
 					}),
 			);
 		}
+	}
+
+	if (project.parked && context.startedStatus) {
+		const started = context.startedStatus;
+		menu.addSeparator();
+		menu.addItem((item) =>
+			item
+				.setTitle('Resume')
+				.setIcon('play')
+				.onClick(() => {
+					void setProjectStatus(
+						context.plugin,
+						project.path,
+						project.name,
+						project.status,
+						started,
+					);
+				}),
+		);
 	}
 
 	menu.addSeparator();
@@ -172,23 +202,33 @@ function openActionsMenu(
  * Frontmatter wins over an inline status, so writing the key here changes the
  * resolved status even when the note also carries `status::` in its body.
  */
-async function setProjectStatus(
-	app: App,
+export async function setProjectStatus(
+	plugin: QuestlinePlugin,
 	path: string,
+	name: string,
+	previousStatus: string | null,
 	status: string,
 ): Promise<void> {
-	const file = projectFile(app, path);
-	if (!file) return;
+	const { app } = plugin;
+	const config = plugin.getConfig();
+	const decision = await decideParkedReason(
+		app,
+		name,
+		config,
+		previousStatus,
+		status,
+	);
+	if (!decision.proceed) return;
 
-	try {
-		await editFrontmatter(app, file, (frontmatter) => {
-			setFrontmatterKey(frontmatter, 'status', status);
-		});
-		new Notice(`Set ${file.basename} to ${status}.`);
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		new Notice(`Questline could not change the status: ${message}`);
-	}
+	await applyProjectStatus(
+		app,
+		path,
+		previousStatus,
+		status,
+		decision.reason,
+		config,
+		new Date(),
+	);
 }
 
 async function copyProjectLink(

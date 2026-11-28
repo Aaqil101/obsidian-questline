@@ -6,7 +6,9 @@
 import { noteFolder } from '../index/build';
 import { goalTitle } from '../index/names';
 import type { GoalNode, ProjectNode } from '../index/types';
+import type { QuestlineConfig } from '../settings/types';
 import { findFrontmatterKey, removeFrontmatterKey } from './frontmatter';
+import { parkedKind } from './lifecycle';
 import { authorField } from './authors';
 import {
 	allocatePath,
@@ -26,6 +28,8 @@ export interface ProjectEditDraft {
 	title: string;
 	goals: ProjectGoalLink[];
 	status: string;
+	/** Current waiting/on-hold reason, or blank for every other status. */
+	statusReason: string;
 	author: string;
 	subtitle: string;
 }
@@ -71,11 +75,23 @@ export function projectGoalNodes(
 export function projectEditDraft(
 	project: ProjectNode,
 	goals: readonly GoalNode[],
+	config?: Pick<QuestlineConfig, 'waitingStatus' | 'onHoldStatus'>,
 ): ProjectEditDraft {
+	const kind = config
+		? parkedKind(project.fields.status, config)
+		: null;
+	const statusReason =
+		kind === 'waiting'
+			? (project.fields.waitingFor ?? '')
+			: kind === 'on_hold'
+				? (project.fields.onHoldReason ?? '')
+				: '';
+
 	return {
 		title: goalTitle(project.name, project.fields.aliases),
 		goals: goals.map(projectGoalLink),
 		status: project.fields.status ?? '',
+		statusReason,
 		author: project.fields.authors.join(', '),
 		subtitle: project.fields.subtitle ?? '',
 	};

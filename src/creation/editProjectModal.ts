@@ -15,11 +15,13 @@ import {
 	type ProjectEditDraft,
 } from './edit';
 import { GoalPicker } from './goalPicker';
+import { parkedKind } from './lifecycle';
 import { ValueSuggest } from './suggest';
 import { validateProjectEdit } from './validate';
 
 interface ProjectInputs {
 	title?: TextComponent;
+	statusReason?: TextAreaComponent;
 	author?: TextComponent;
 	subtitle?: TextAreaComponent;
 }
@@ -39,7 +41,11 @@ export class EditProjectModal extends Modal {
 
 	onOpen(): void {
 		const { contentEl } = this;
-		const draft = projectEditDraft(this.project, this.selectedGoals);
+		const draft = projectEditDraft(
+			this.project,
+			this.selectedGoals,
+			this.config,
+		);
 		const inputs: ProjectInputs = {};
 		let selectedGoals = [...this.selectedGoals];
 		let picker: GoalPicker | null = null;
@@ -55,6 +61,24 @@ export class EditProjectModal extends Modal {
 			currentStatus ??
 			this.config.projectStatuses[0] ??
 			'Todo';
+		let reasonSetting: Setting | null = null;
+		const updateReason = (): void => {
+			if (!reasonSetting) return;
+
+			const kind = this.config.lifecycleDates
+				? parkedKind(status, this.config)
+				: null;
+			reasonSetting.settingEl.style.display = kind ? '' : 'none';
+			if (!kind) return;
+
+			const waiting = kind === 'waiting';
+			reasonSetting.setName(waiting ? 'Waiting for' : 'On hold reason');
+			reasonSetting.setDesc(
+				waiting
+					? 'Optional. Stored as waiting_for; add lines with the return key.'
+					: 'Optional. Stored as on_hold_reason; add lines with the return key.',
+			);
+		};
 
 		contentEl.empty();
 		this.setTitle('Edit project');
@@ -117,8 +141,23 @@ export class EditProjectModal extends Modal {
 
 				dropdown.setValue(status).onChange((value) => {
 					status = value;
+					updateReason();
 				});
 			});
+
+		reasonSetting = new Setting(contentEl)
+			.setName('Waiting for')
+			.setDesc(
+				'Optional. Stored as waiting_for; add lines with the return key.',
+			)
+			.addTextArea((text) => {
+				inputs.statusReason = text;
+				text.setPlaceholder('What are you waiting for?');
+				text.setValue(draft.statusReason);
+				text.inputEl.rows = 9;
+			});
+		reasonSetting.settingEl.addClass('questline-reason-setting');
+		updateReason();
 
 		const authorSuggestions = [
 			...new Set(
@@ -190,6 +229,7 @@ export class EditProjectModal extends Modal {
 			title: inputs.title?.getValue() ?? '',
 			goals: goals.map(projectGoalLink),
 			status,
+			statusReason: inputs.statusReason?.getValue() ?? '',
 			author: inputs.author?.getValue() ?? '',
 			subtitle: inputs.subtitle?.getValue() ?? '',
 		};

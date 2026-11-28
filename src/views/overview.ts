@@ -2,9 +2,11 @@
  * Dashboard view models. They read the cached index only, so the dashboard
  * repaints without scanning the vault.
  */
+import { parkedKind, type ParkedKind } from '../creation/lifecycle';
 import type { GoalNode, QuestlineIndex } from '../index/types';
 import type { TaskProgress } from '../progress/tasks';
 import type { QuestlineConfig } from '../settings/types';
+import { parseDate } from '../time/timespan';
 import { sumWorkHours } from '../timekeep/timekeep';
 import {
 	goalProgressView,
@@ -36,12 +38,31 @@ export interface GoalOverviewItem {
 	archived: boolean;
 }
 
+export interface ParkedInfo {
+	kind: ParkedKind;
+	/** The actual status text, keeping the user's spelling. */
+	label: string;
+	/** Date the project entered the parked status, as stored. */
+	since: string | null;
+	/** Whole days parked, or null when the date is missing or invalid. */
+	days: number | null;
+	reason: string | null;
+	/** True once the project has been parked for the configured threshold. */
+	stale: boolean;
+}
+
 export interface ProjectOverviewItem {
 	path: string;
 	name: string;
 	subtitle: string | null;
 	authors: string[];
 	status: string | null;
+	/** Date the project first entered its started status. */
+	started: string | null;
+	/** Date the project last entered its completed status. */
+	completed: string | null;
+	/** Waiting or on-hold details, or null for every other status. */
+	parked: ParkedInfo | null;
 	counts: TaskProgress;
 	goals: ProjectGoalLink[];
 	/** Tracked hours, or null when Timekeep totals are turned off. */
@@ -62,6 +83,7 @@ export interface GoalCategoryGroup {
 
 export type AttentionKind =
 	| 'overdue-goal'
+	| 'parked-stale'
 	| 'project-no-goal'
 	| 'project-no-tasks';
 
@@ -212,6 +234,46 @@ export function groupGoalsByCategory(
 	return groups;
 }
 
+function wholeDaysSince(date: Date, now: Date): number {
+	const start = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+	const end = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+
+	return Math.max(0, Math.floor((end - start) / 86_400_000));
+}
+
+function parkedInfo(
+	project: QuestlineIndex['projects'][number],
+	config: QuestlineConfig,
+	now: Date,
+): ParkedInfo | null {
+	const kind = parkedKind(project.fields.status, config);
+	if (!kind) return null;
+
+	const status = project.fields.status?.trim();
+	const since =
+		kind === 'waiting'
+			? project.fields.waitingSince
+			: project.fields.onHoldSince;
+	const reason =
+		kind === 'waiting' ? project.fields.waitingFor : project.fields.onHoldReason;
+	const date = parseDate(since);
+	const days = date ? wholeDaysSince(date, now) : null;
+	const staleAfter =
+		kind === 'waiting'
+			? config.waitingStaleDays
+			: config.onHoldStaleDays;
+
+	return {
+		kind,
+		label: status || (kind === 'waiting' ? config.waitingStatus : config.onHoldStatus),
+		since,
+		days,
+		reason,
+		stale:
+			staleAfter > 0 && days !== null && days >= staleAfter,
+	};
+}
+
 /** Every project in name order, whatever its status. */
 export function projectOverviewItems(
 	index: QuestlineIndex,
@@ -227,6 +289,9 @@ export function projectOverviewItems(
 			subtitle: project.fields.subtitle,
 			authors: project.fields.authors,
 			status: view.status,
+			started: project.fields.started,
+			completed: project.fields.completed,
+			parked: parkedInfo(project, config, now),
 			counts: view.counts,
 			goals: view.goals,
 			hours: view.workHours,
@@ -238,6 +303,20 @@ export function projectOverviewItems(
 
 		return name !== 0 ? name : compareText(left.path, right.path);
 	});
+}
+
+/** Projects currently in a waiting or on-hold status. */
+export function parkedProjects(
+	items: readonly ProjectOverviewItem[],
+): ProjectOverviewItem[] {
+	return items.filter((item) => item.parked !== null);
+}
+
+/** Projects in every status other than waiting and on hold. */
+export function activeProjects(
+	items: readonly ProjectOverviewItem[],
+): ProjectOverviewItem[] {
+	return items.filter((item) => item.parked === null);
 }
 
 /** Sentinel used by the dashboard status chips for projects without a status. */
@@ -443,6 +522,19 @@ export function attentionItems(
 			path: goal.path,
 			name: goal.name,
 			detail: `Overdue by ${dayText(days)}`,
+		});
+	}
+
+	for (const project of projects) {
+		const parked = project.parked;
+		if (!parked?.stale || parked.days === null) continue;
+
+		const reason = parked.reason ? ` — ${parked.reason}` : '';
+		items.push({
+			kind: 'parked-stale',
+			path: project.path,
+			name: project.name,
+			detail: `${parked.label} ${dayText(parked.days)}${reason}`,
 		});
 	}
 
