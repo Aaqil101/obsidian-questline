@@ -30,6 +30,9 @@ export interface ProjectEditDraft {
 	status: string;
 	/** Current waiting/on-hold reason, or blank for every other status. */
 	statusReason: string;
+	/** ISO dates chosen when the project moves to the completed status. */
+	startedDate?: string;
+	completedDate?: string;
 	author: string;
 	subtitle: string;
 }

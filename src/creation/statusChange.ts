@@ -3,8 +3,15 @@ import { Notice, TFile, type App } from 'obsidian';
 import { collectJournalDates } from '../journal/collect';
 import type { JournalDates } from '../journal/dates';
 import type { QuestlineConfig } from '../settings/types';
+import { askCompletedDates } from './completedDatesModal';
+import { isoFromStored, todayIso } from './dates';
 import { editFrontmatter, setFrontmatterKey } from './frontmatter';
-import { applyLifecycleDates, parkedKind, sameStatus } from './lifecycle';
+import {
+	applyLifecycleDates,
+	parkedKind,
+	sameStatus,
+	type LifecycleDateOverrides,
+} from './lifecycle';
 import { askParkedReason } from './parkedReasonModal';
 import {
 	appendToListLog,
@@ -51,9 +58,39 @@ export async function decideParkedReason(
 }
 
 /**
+ * Ask for the started and completed dates when a project enters the completed
+ * status. Returns null when the user cancels, and an empty object when no
+ * prompt is needed.
+ */
+export async function decideCompletedDates(
+	app: App,
+	projectName: string,
+	config: QuestlineConfig,
+	previousStatus: string | null,
+	nextStatus: string,
+	started: string | null | undefined,
+	now: Date,
+): Promise<LifecycleDateOverrides | null> {
+	if (!config.lifecycleDates) return {};
+	if (!sameStatus(nextStatus, config.completedStatus)) return {};
+	if (sameStatus(previousStatus, config.completedStatus)) return {};
+
+	const today = todayIso(now);
+	const dates = await askCompletedDates(
+		app,
+		projectName,
+		isoFromStored(started) ?? today,
+		today,
+	);
+
+	return dates;
+}
+
+/**
  * Write a status change, its lifecycle dates, and its history entry. The
- * reason is applied directly; callers that need a prompt resolve it first.
- * Returns false when the note is missing or the frontmatter write fails.
+ * reason and explicit dates are applied directly; callers that need a prompt
+ * resolve them first. Returns false when the note is missing or the
+ * frontmatter write fails.
  */
 export async function applyProjectStatus(
 	app: App,
@@ -64,6 +101,7 @@ export async function applyProjectStatus(
 	config: QuestlineConfig,
 	now: Date,
 	notify = true,
+	dates: LifecycleDateOverrides = {},
 ): Promise<boolean> {
 	const file = app.vault.getAbstractFileByPath(path);
 	if (!(file instanceof TFile)) {
@@ -87,6 +125,7 @@ export async function applyProjectStatus(
 				now,
 				journal,
 				reason,
+				dates,
 			);
 		});
 

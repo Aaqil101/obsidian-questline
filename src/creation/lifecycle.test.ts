@@ -85,6 +85,62 @@ describe('applyLifecycleDates', () => {
 		applyLifecycleDates(fields, 'Todo', 'Completed', SETTINGS, LATER);
 
 		expect(fields.completed).toBe('2026-12-01');
+		expect(fields.started).toBe('2026-12-01');
+	});
+
+	it('uses the dates chosen in the completion prompt', () => {
+		const fields = frontmatter({ started: '2026-01-01' });
+
+		applyLifecycleDates(
+			fields,
+			'In Progress',
+			'Completed',
+			SETTINGS,
+			NOW,
+			undefined,
+			null,
+			{
+				started: '2026-02-01',
+				completed: '2026-03-01',
+			},
+		);
+
+		expect(fields.started).toBe('2026-02-01');
+		expect(fields.completed).toBe('2026-03-01');
+	});
+
+	it('links prompt dates when the daily note exists', () => {
+		const journal: JournalDates = {
+			names: new Set(['2026-02-01', '2026-03-01']),
+			today: '2026-11-27',
+		};
+		const fields = frontmatter();
+
+		applyLifecycleDates(
+			fields,
+			'Todo',
+			'Completed',
+			SETTINGS,
+			NOW,
+			journal,
+			null,
+			{
+				started: '2026-02-01',
+				completed: '2026-03-01',
+			},
+		);
+
+		expect(fields.started).toBe('[[2026-02-01]]');
+		expect(fields.completed).toBe('[[2026-03-01]]');
+	});
+
+	it('defaults a missing started date to the completion date', () => {
+		const fields = frontmatter();
+
+		applyLifecycleDates(fields, 'Todo', 'Completed', SETTINGS, NOW);
+
+		expect(fields.started).toBe('2026-11-27');
+		expect(fields.completed).toBe('2026-11-27');
 	});
 
 	it('treats Discarded as leaving completed but keeps started', () => {

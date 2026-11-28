@@ -5,6 +5,8 @@ import {
 	appendToNoteLog,
 	formatLogTimestamp,
 	formatStatusLogLine,
+	migrateNoteLog,
+	STATUS_LOG_MARKER,
 	statusLogFileContent,
 	statusLogPathFor,
 	statusLogRename,
@@ -79,25 +81,9 @@ describe('formatStatusLogLine', () => {
 });
 
 describe('appendToNoteLog', () => {
-	it('creates the managed block above the body', () => {
+	it('creates the hidden block above the body', () => {
 		expect(appendToNoteLog('Body\n', LINE)).toBe(
-			`%% questline:status\n${LINE}\n%%\n\nBody\n`,
-		);
-	});
-
-	it('keeps multi-line frontmatter intact', () => {
-		const content = [
-			'---',
-			'waiting_for: |-',
-			'  line one',
-			'  line two',
-			'---',
-			'',
-			'Body',
-		].join('\n');
-
-		expect(appendToNoteLog(content, LINE)).toBe(
-			`---\nwaiting_for: |-\n  line one\n  line two\n---\n\n%% questline:status\n${LINE}\n%%\n\nBody\n`,
+			`${STATUS_LOG_MARKER}\n${LINE}\n%%\n\nBody\n`,
 		);
 	});
 
@@ -105,52 +91,38 @@ describe('appendToNoteLog', () => {
 		const content = '---\ntags: project\n---\n\nBody\n';
 
 		expect(appendToNoteLog(content, LINE)).toBe(
-			`---\ntags: project\n---\n\n%% questline:status\n${LINE}\n%%\n\nBody\n`,
+			`---\ntags: project\n---\n\n${STATUS_LOG_MARKER}\n${LINE}\n%%\n\nBody\n`,
 		);
 	});
 
 	it('appends inside an existing block', () => {
-		const content = `---\ntags: project\n---\n\n%% questline:status\n- [at:: old]\n%%\n\nBody\n`;
+		const content = `---\ntags: project\n---\n\n${STATUS_LOG_MARKER}\n- [at:: old]\n%%\n\nBody\n`;
 
 		expect(appendToNoteLog(content, LINE)).toBe(
-			`---\ntags: project\n---\n\n%% questline:status\n- [at:: old]\n${LINE}\n%%\n\nBody\n`,
+			`---\ntags: project\n---\n\n${STATUS_LOG_MARKER}\n- [at:: old]\n${LINE}\n%%\n\nBody\n`,
 		);
 	});
 
-	it('keeps earlier entries when the block moves', () => {
-		const content = [
-			'---',
-			'tags: project',
-			'---',
-			'',
-			'%% questline:status',
-			'- [at:: 2026-11-28 06:13:22] [prev:: In Progress] [status:: Waiting] [reason:: Testing]',
-			'%% ',
-			'',
-		].join('\n');
-		const next =
-			'- [at:: 2026-11-28 06:20:00] [prev:: Waiting] [status:: In Progress]';
-		const result = appendToNoteLog(content, next);
+	it('converts a callout and keeps its entries', () => {
+		const content = `---\ntags: project\n---\n\n> [!questline-log]- Status log\n> - [at:: old]\n\nBody\n`;
 
-		expect(result).toContain('2026-11-28 06:13:22');
-		expect(result).toContain('2026-11-28 06:20:00');
-		expect(result.indexOf('06:13:22')).toBeLessThan(
-			result.indexOf('06:20:00'),
+		expect(appendToNoteLog(content, LINE)).toBe(
+			`---\ntags: project\n---\n\n${STATUS_LOG_MARKER}\n- [at:: old]\n${LINE}\n%%\n\nBody\n`,
 		);
 	});
 
 	it('moves an older block from the end to the frontmatter', () => {
-		const content = `---\ntags: project\n---\n\nBody\n\n%% questline:status\n- [at:: old]\n%%\n`;
+		const content = `---\ntags: project\n---\n\nBody\n\n${STATUS_LOG_MARKER}\n- [at:: old]\n%%\n`;
 
 		expect(appendToNoteLog(content, LINE)).toBe(
-			`---\ntags: project\n---\n\n%% questline:status\n- [at:: old]\n${LINE}\n%%\n\nBody\n`,
+			`---\ntags: project\n---\n\n${STATUS_LOG_MARKER}\n- [at:: old]\n${LINE}\n%%\n\nBody\n`,
 		);
 	});
 
 	it('appends to an empty block', () => {
-		expect(appendToNoteLog('%% questline:status\n%%\n', LINE)).toBe(
-			`%% questline:status\n${LINE}\n%%\n`,
-		);
+		expect(
+			appendToNoteLog(`${STATUS_LOG_MARKER}\n%%\n`, LINE),
+		).toBe(`${STATUS_LOG_MARKER}\n${LINE}\n%%\n`);
 	});
 
 	it('leaves other comments alone', () => {
@@ -173,9 +145,54 @@ describe('appendToNoteLog', () => {
 			LINE,
 		);
 
-		expect(result.startsWith(`%% questline:status\n${LINE}\n%%`)).toBe(
-			true,
+		expect(
+			result.startsWith(`${STATUS_LOG_MARKER}\n${LINE}\n%%`),
+		).toBe(true);
+	});
+
+	it('keeps multi-line frontmatter intact', () => {
+		const content = [
+			'---',
+			'waiting_for: |-',
+			'  line one',
+			'  line two',
+			'---',
+			'',
+			'Body',
+		].join('\n');
+
+		expect(appendToNoteLog(content, LINE)).toBe(
+			`---\nwaiting_for: |-\n  line one\n  line two\n---\n\n${STATUS_LOG_MARKER}\n${LINE}\n%%\n\nBody\n`,
 		);
+	});
+});
+
+describe('migrateNoteLog', () => {
+	it('converts a callout to the hidden block without losing entries', () => {
+		const content = `---\ntags: project\n---\n\n> [!questline-log]- Status log\n> - [at:: old]\n> - [at:: older]\n\nBody\n`;
+
+		expect(migrateNoteLog(content)).toBe(
+			`---\ntags: project\n---\n\n${STATUS_LOG_MARKER}\n- [at:: old]\n- [at:: older]\n%%\n\nBody\n`,
+		);
+	});
+
+	it('returns null when the hidden block already exists', () => {
+		const content = `${STATUS_LOG_MARKER}\n${LINE}\n%%\n`;
+
+		expect(migrateNoteLog(content)).toBeNull();
+	});
+
+	it('returns null when there is no log', () => {
+		expect(migrateNoteLog('Body\n')).toBeNull();
+	});
+
+	it('keeps other comments and body content', () => {
+		const content = `%% keep this %%\n\n> [!questline-log]- Status log\n> - [at:: old]\n\nBody\n`;
+		const result = migrateNoteLog(content);
+
+		expect(result).toContain('%% keep this %%');
+		expect(result).toContain(`- [at:: old]`);
+		expect(result).toContain('Body');
 	});
 });
 

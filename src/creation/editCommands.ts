@@ -58,7 +58,7 @@ class ProjectPickModal extends FuzzySuggestModal<ProjectNode> {
 	}
 
 	getItemText(item: ProjectNode): string {
-		return `${item.name} — ${item.fields.status ?? 'No status'}`;
+		return `${item.name}: ${item.fields.status ?? 'No status'}`;
 	}
 
 	onChooseItem(item: ProjectNode): void {
@@ -272,6 +272,10 @@ async function saveProjectEdit(
 				now,
 				journal,
 				draft.statusReason,
+				{
+					started: draft.startedDate,
+					completed: draft.completedDate,
+				},
 			);
 		});
 

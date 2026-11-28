@@ -9,8 +9,12 @@ import {
 } from 'obsidian';
 import { openGoalModal, openProjectModal } from '../creation/commands';
 import { openGoalEditor, openProjectEditor } from '../creation/editCommands';
-import { applyLifecycleDates } from '../creation/lifecycle';
 import {
+	applyLifecycleDates,
+	type LifecycleDateOverrides,
+} from '../creation/lifecycle';
+import {
+	decideCompletedDates,
 	decideParkedReason,
 	logStatusChange,
 } from '../creation/statusChange';
@@ -191,7 +195,7 @@ function dueDateParts(goal: GoalOverviewItem): {
 } {
 	const due = goal.due;
 	if (!due || due.infinite || !due.dueDate) {
-		return { month: '—', day: '—', relative: 'No date' };
+		return { month: '-', day: '-', relative: 'No date' };
 	}
 
 	const [, month, day] = due.dueDate.split('-');
@@ -206,8 +210,8 @@ function dueDateParts(goal: GoalOverviewItem): {
 					: `${remaining}d`;
 
 	return {
-		month: MONTHS[Number(month) - 1] ?? month ?? '—',
-		day: day ?? '—',
+		month: MONTHS[Number(month) - 1] ?? month ?? '-',
+		day: day ?? '-',
 		relative,
 	};
 }
@@ -1142,7 +1146,7 @@ export class QuestlineDashboardView extends ItemView {
 					cls: 'questline-projects-number',
 					text:
 						project.hours === null
-							? '—'
+							? '-'
 							: formatTrackedHours(
 									project.hours,
 									config.trackedTimeFormat,
@@ -2113,7 +2117,7 @@ export class QuestlineDashboardView extends ItemView {
 				`Open goal ${goal.name}`,
 				'questline-dashboard-table-link',
 			);
-			row.createEl('td', { text: goal.category ?? '—' });
+			row.createEl('td', { text: goal.category ?? '-' });
 
 			const progress = row.createEl('td', {
 				cls: 'questline-dashboard-table-progress',
@@ -2147,7 +2151,7 @@ export class QuestlineDashboardView extends ItemView {
 			} else {
 				due.createSpan({
 					cls: 'questline-dashboard-table-number',
-					text: '—',
+					text: '-',
 				});
 			}
 
@@ -2236,7 +2240,7 @@ export class QuestlineDashboardView extends ItemView {
 									project.hours,
 									config.trackedTimeFormat,
 								)
-							: '—',
+							: '-',
 				});
 			}
 
@@ -3258,10 +3262,12 @@ export class QuestlineDashboardView extends ItemView {
 
 		const nextStatus = kind === 'project' ? (patch.set.status ?? '') : '';
 		const config = this.plugin.getConfig();
+		const now = new Date();
 
 		this.boardWritePending = true;
 		try {
 			let reason: string | null = null;
+			let dates: LifecycleDateOverrides = {};
 			if (kind === 'project') {
 				const decision = await decideParkedReason(
 					this.plugin.app,
@@ -3273,9 +3279,24 @@ export class QuestlineDashboardView extends ItemView {
 				if (!decision.proceed) return;
 
 				reason = decision.reason;
+				const started =
+					this.plugin
+						.getIndex()
+						.projectByPath.get(drag.path)?.fields.started ?? null;
+				const completed = await decideCompletedDates(
+					this.plugin.app,
+					drag.name,
+					config,
+					drag.lane,
+					nextStatus,
+					started,
+					now,
+				);
+				if (completed === null) return;
+
+				dates = completed;
 			}
 
-			const now = new Date();
 			await this.plugin.app.fileManager.processFrontMatter(
 				file,
 				(frontmatter: Record<string, unknown>) => {
@@ -3289,6 +3310,7 @@ export class QuestlineDashboardView extends ItemView {
 							now,
 							this.journal,
 							reason,
+							dates,
 						);
 					}
 				},
@@ -3388,7 +3410,7 @@ export class QuestlineDashboardView extends ItemView {
 		if (goals.length === 0) {
 			containerEl.createSpan({
 				cls: 'questline-projects-none',
-				text: '—',
+				text: '-',
 			});
 
 			return;

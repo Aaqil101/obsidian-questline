@@ -25,6 +25,12 @@ export interface LifecycleSettings extends ParkedStatusSettings {
 	completedStatus: string;
 }
 
+/** Explicit dates chosen when a project is completed. */
+export interface LifecycleDateOverrides {
+	started?: string;
+	completed?: string;
+}
+
 export const STARTED_KEY = 'started';
 export const COMPLETED_KEY = 'completed';
 export const WAITING_SINCE_KEY = 'waiting_since';
@@ -175,6 +181,7 @@ export function applyLifecycleDates(
 	now: Date,
 	journal?: JournalDates,
 	reason: string | null = null,
+	dates: LifecycleDateOverrides = {},
 ): boolean {
 	if (!settings.lifecycleDates) return false;
 
@@ -201,8 +208,26 @@ export function applyLifecycleDates(
 	const date = journalDate(isoDate(now), journal);
 
 	if (sameStatus(status, settings.completedStatus)) {
-		setFrontmatterKey(frontmatter, COMPLETED_KEY, date);
+		const completedDate = dates.completed
+			? journalDate(dates.completed, journal)
+			: date;
+		setFrontmatterKey(frontmatter, COMPLETED_KEY, completedDate);
 		changed = true;
+
+		// Completing a project always leaves a started date too. Prefer the
+		// date chosen in the prompt, then an existing one, then the completion
+		// date.
+		if (dates.started) {
+			setFrontmatterKey(
+				frontmatter,
+				STARTED_KEY,
+				journalDate(dates.started, journal),
+			);
+			changed = true;
+		} else if (!hasKey(frontmatter, STARTED_KEY)) {
+			setFrontmatterKey(frontmatter, STARTED_KEY, completedDate);
+			changed = true;
+		}
 	} else if (hasKey(frontmatter, COMPLETED_KEY)) {
 		removeFrontmatterKey(frontmatter, COMPLETED_KEY);
 		changed = true;

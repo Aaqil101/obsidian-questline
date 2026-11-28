@@ -2,6 +2,7 @@
 import { Menu, Notice, TFile, setIcon, type App } from 'obsidian';
 import {
 	applyProjectStatus,
+	decideCompletedDates,
 	decideParkedReason,
 } from '../creation/statusChange';
 import type QuestlinePlugin from '../main';
@@ -160,6 +161,7 @@ function openActionsMenu(
 							project.name,
 							project.status,
 							status,
+							project.started,
 						);
 					}),
 			);
@@ -180,6 +182,7 @@ function openActionsMenu(
 						project.name,
 						project.status,
 						started,
+						project.started,
 					);
 				}),
 		);
@@ -208,6 +211,7 @@ export async function setProjectStatus(
 	name: string,
 	previousStatus: string | null,
 	status: string,
+	started: string | null = null,
 ): Promise<void> {
 	const { app } = plugin;
 	const config = plugin.getConfig();
@@ -220,6 +224,18 @@ export async function setProjectStatus(
 	);
 	if (!decision.proceed) return;
 
+	const now = new Date();
+	const dates = await decideCompletedDates(
+		app,
+		name,
+		config,
+		previousStatus,
+		status,
+		started,
+		now,
+	);
+	if (dates === null) return;
+
 	await applyProjectStatus(
 		app,
 		path,
@@ -227,7 +243,9 @@ export async function setProjectStatus(
 		status,
 		decision.reason,
 		config,
-		new Date(),
+		now,
+		true,
+		dates,
 	);
 }
 

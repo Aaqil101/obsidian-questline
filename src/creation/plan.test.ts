@@ -383,6 +383,16 @@ describe('planProject', () => {
 		expect(onHold.note.frontmatter.on_hold_since).toBe('2026-11-22');
 	});
 
+	it('dates a project created directly as In Progress', () => {
+		const plan = planProject(
+			projectDraft({ status: 'In Progress' }),
+			context(),
+			{ template: null },
+		);
+
+		expect(plan.note.frontmatter.started).toBe('2026-11-22');
+	});
+
 	it('does not date parked projects when lifecycle dates are off', () => {
 		const plan = planProject(
 			projectDraft({ status: 'Waiting' }),

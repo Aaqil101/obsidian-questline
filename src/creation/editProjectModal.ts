@@ -9,13 +9,15 @@ import {
 } from 'obsidian';
 import type { GoalNode, ProjectNode } from '../index/types';
 import type { QuestlineConfig } from '../settings/types';
+import { askCompletedDates } from './completedDatesModal';
+import { isoFromStored, todayIso } from './dates';
 import {
 	projectEditDraft,
 	projectGoalLink,
 	type ProjectEditDraft,
 } from './edit';
 import { GoalPicker } from './goalPicker';
-import { parkedKind } from './lifecycle';
+import { parkedKind, sameStatus } from './lifecycle';
 import { ValueSuggest } from './suggest';
 import { validateProjectEdit } from './validate';
 
@@ -201,14 +203,14 @@ export class EditProjectModal extends Modal {
 				button
 					.setButtonText('Save changes')
 					.setCta()
-					.onClick(() =>
-						this.submit(
+					.onClick(() => {
+						void this.submit(
 							inputs,
 							selectedGoals,
 							status,
 							picker,
-						),
-					),
+						);
+					}),
 			);
 
 		inputs.title?.inputEl.focus();
@@ -218,12 +220,12 @@ export class EditProjectModal extends Modal {
 		this.contentEl.empty();
 	}
 
-	private submit(
+	private async submit(
 		inputs: ProjectInputs,
 		fallbackGoals: readonly GoalNode[],
 		status: string,
 		picker: GoalPicker | null,
-	): void {
+	): Promise<void> {
 		const goals = picker?.getSelected() ?? fallbackGoals;
 		const draft: ProjectEditDraft = {
 			title: inputs.title?.getValue() ?? '',
@@ -240,6 +242,25 @@ export class EditProjectModal extends Modal {
 			if (problem.field === 'title') inputs.title?.inputEl.focus();
 
 			return;
+		}
+
+		const previous = this.project.fields.status;
+		if (
+			this.config.lifecycleDates &&
+			sameStatus(status, this.config.completedStatus) &&
+			!sameStatus(previous, this.config.completedStatus)
+		) {
+			const today = todayIso();
+			const dates = await askCompletedDates(
+				this.app,
+				draft.title.trim() || this.project.name,
+				isoFromStored(this.project.fields.started) ?? today,
+				today,
+			);
+			if (!dates) return;
+
+			draft.startedDate = dates.started;
+			draft.completedDate = dates.completed;
 		}
 
 		this.close();
