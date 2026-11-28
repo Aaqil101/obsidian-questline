@@ -179,7 +179,7 @@ function buildReport(
 
 	for (const row of projectRows) {
 		lines.push(
-			`| ${row.name} | ${row.questline.completed}/${row.questline.total} (${row.questline.percent}%) | ${row.dataview.completed}/${row.dataview.total} (${row.dataview.total === 0 ? 0 : Math.round((row.dataview.completed / row.dataview.total) * 100)}%) | ${row.dataview.cancelled} | ${round2(row.work.hours)} | ${row.declaredHours === null ? '—' : row.declaredHours} |`,
+			`| ${row.name} | ${row.questline.completed}/${row.questline.total} (${row.questline.percent}%) | ${row.dataview.completed}/${row.dataview.total} (${row.dataview.total === 0 ? 0 : Math.round((row.dataview.completed / row.dataview.total) * 100)}%) | ${row.dataview.cancelled} | ${round2(row.work.hours)} | ${row.declaredHours === null ? '-' : row.declaredHours} |`,
 		);
 	}
 
@@ -199,7 +199,7 @@ function buildReport(
 		const timespan = row.timespan;
 
 		lines.push(
-			`| ${row.name} | ${row.questline.completed}/${row.questline.total} (${row.questline.percent}%) | ${row.dataview.completed}/${row.dataview.total} (${percent}%) | ${row.timespan.raw || '—'} | ${timespan.dueDate ?? (timespan.infinite ? 'never' : '—')} | ${timespan.remainingDays ?? '—'} | ${timespan.overdue ? 'yes' : 'no'} |`,
+			`| ${row.name} | ${row.questline.completed}/${row.questline.total} (${row.questline.percent}%) | ${row.dataview.completed}/${row.dataview.total} (${percent}%) | ${row.timespan.raw || '-'} | ${timespan.dueDate ?? (timespan.infinite ? 'never' : '-')} | ${timespan.remainingDays ?? '-'} | ${timespan.overdue ? 'yes' : 'no'} |`,
 		);
 	}
 

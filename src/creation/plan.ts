@@ -42,8 +42,8 @@ const GOAL_PROJECTS_BLOCK = '```goal-projects\n```';
 const GOAL_PROJECTS_MARKER = /^[ \t]*(?:```|~~~)\s*goal-projects\b/im;
 
 /** `{{goal_name}}` and one adjacent separator, for standalone projects. */
-const GOAL_NAME_BEFORE = /\s*[-–—|]\s*\{\{\s*goal_name\s*\}\}/gi;
-const GOAL_NAME_AFTER = /\{\{\s*goal_name\s*\}\}\s*[-–—|]\s*/gi;
+const GOAL_NAME_BEFORE = /\s*[-\u2013\u2014|]\s*\{\{\s*goal_name\s*\}\}/gi;
+const GOAL_NAME_AFTER = /\{\{\s*goal_name\s*\}\}\s*[-\u2013\u2014|]\s*/gi;
 const GOAL_NAME_TOKEN = /\{\{\s*goal_name\s*\}\}/gi;
 
 export type GoalTemplateMode = 'custom' | 'existing' | 'global';

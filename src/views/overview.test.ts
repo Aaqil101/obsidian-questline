@@ -593,13 +593,13 @@ describe('parked projects', () => {
 			kind: 'parked-stale',
 			path: 'projects/Budget.md',
 			name: 'Budget',
-			detail: 'On Hold 31 days — Q1 review',
+			detail: 'On Hold 31 days: Q1 review',
 		});
 		expect(attention).toContainEqual({
 			kind: 'parked-stale',
 			path: 'projects/Hero.md',
 			name: 'Hero',
-			detail: 'Waiting 12 days — Client feedback',
+			detail: 'Waiting 12 days: Client feedback',
 		});
 	});
 });

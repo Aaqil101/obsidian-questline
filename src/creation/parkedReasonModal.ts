@@ -41,8 +41,8 @@ class ParkedReasonModal extends Modal {
 		contentEl.createEl('p', {
 			cls: 'questline-parked-prompt',
 			text: waiting
-				? `${this.projectName} — what are you waiting for?`
-				: `${this.projectName} — why is this on hold?`,
+				? `${this.projectName}: what are you waiting for?`
+				: `${this.projectName}: why is this on hold?`,
 		});
 
 		const reasonSetting = new Setting(contentEl)

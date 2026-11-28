@@ -529,7 +529,7 @@ export function attentionItems(
 		const parked = project.parked;
 		if (!parked?.stale || parked.days === null) continue;
 
-		const reason = parked.reason ? ` — ${parked.reason}` : '';
+		const reason = parked.reason ? `: ${parked.reason}` : '';
 		items.push({
 			kind: 'parked-stale',
 			path: project.path,
