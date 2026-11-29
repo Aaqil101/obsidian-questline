@@ -20,6 +20,23 @@ import {
 } from '../creation/statusChange';
 import { collectJournalDates } from '../journal/collect';
 import { journalDate, type JournalDates } from '../journal/dates';
+import {
+	filterLogEntries,
+	groupLogEntries,
+	logPreviousStatusOptions,
+	logProjectOptions,
+	logProjectSummaries,
+	logStatusOptions,
+	type LogSource,
+	type StatusLogEntry,
+} from '../logs/parse';
+import {
+	LOG_DATE_RANGE_OPTIONS,
+	logDateBounds,
+	type LogDateRange,
+} from '../logs/range';
+import { pickLogProject } from '../logs/projectSearch';
+import { StatusLogService } from '../logs/service';
 import type QuestlinePlugin from '../main';
 import {
 	DEFAULT_DASHBOARD_STATUSES,
@@ -87,6 +104,15 @@ import {
 } from './goalActions';
 
 export const DASHBOARD_VIEW_TYPE = 'questline-dashboard';
+
+export type DashboardTab =
+	| 'dashboard'
+	| 'goals'
+	| 'projects'
+	| 'logs';
+
+/** The Logs tab's project directory and per-project entry list. */
+type LogPage = 'home' | 'entries';
 
 const STAT_ICONS: Record<string, string> = {
 	Goals: 'target',
@@ -293,8 +319,20 @@ function renderStatCards(
 
 export class QuestlineDashboardView extends ItemView {
 	private unsubscribe: (() => void) | null = null;
-	private activeTab: 'dashboard' | 'goals' | 'projects' = 'dashboard';
+	private activeTab: DashboardTab = 'dashboard';
 	private journal: JournalDates | undefined;
+	private logs: StatusLogService | null = null;
+	private logSearch = '';
+	private logStatus = '';
+	private logPrevious = '';
+	private logSource: '' | LogSource = '';
+	private logProject = '';
+	private logRange: LogDateRange = 'all';
+	private logFrom = '';
+	private logTo = '';
+	private logPage: LogPage = 'home';
+	private logLimit = 500;
+	private logRequest = 0;
 	private goalList: GoalListState = {
 		search: '',
 		category: '',
@@ -344,6 +382,36 @@ export class QuestlineDashboardView extends ItemView {
 		);
 	}
 
+	/** Switch to a tab, used by the Open logs command. */
+	showTab(tab: DashboardTab): void {
+		this.activeTab = tab;
+		this.render();
+	}
+
+	/** True when the Logs tab is active, used by the command palette. */
+	isLogsTab(): boolean {
+		return this.activeTab === 'logs';
+	}
+
+	/** Search every indexed project, then open that project's log. */
+	openProjectSearch(): void {
+		pickLogProject(
+			this.plugin.app,
+			this.plugin.getIndex().projects,
+			(project) => {
+				this.activeTab = 'logs';
+				this.logProject = project.path;
+				this.logPage = 'entries';
+				this.logSearch = '';
+				this.logStatus = '';
+				this.logPrevious = '';
+				this.logSource = '';
+				this.logLimit = 500;
+				this.render();
+			},
+		);
+	}
+
 	/** Focus the board's active card, or its first card. */
 	focusBoard(): void {
 		const card =
@@ -373,6 +441,7 @@ export class QuestlineDashboardView extends ItemView {
 		this.closeBoardMoveMenu(false);
 		contentEl.empty();
 		this.boardDrag = null;
+		this.logRequest += 1;
 
 		const config = this.plugin.getConfig();
 		this.journal = collectJournalDates(this.plugin.app.vault, config);
@@ -398,6 +467,11 @@ export class QuestlineDashboardView extends ItemView {
 				new Date(),
 			);
 			this.renderProjectsTab(contentEl, projects, config);
+			return;
+		}
+
+		if (this.activeTab === 'logs') {
+			this.renderLogsTab(contentEl, config);
 			return;
 		}
 
@@ -446,12 +520,13 @@ export class QuestlineDashboardView extends ItemView {
 		});
 
 		const options: readonly {
-			id: 'dashboard' | 'goals' | 'projects';
+			id: DashboardTab;
 			label: string;
 		}[] = [
 			{ id: 'dashboard', label: 'Dashboard' },
 			{ id: 'goals', label: 'Goals' },
 			{ id: 'projects', label: 'Projects' },
+			{ id: 'logs', label: 'Logs' },
 		];
 
 		for (const tab of options) {
@@ -1006,6 +1081,938 @@ export class QuestlineDashboardView extends ItemView {
 		});
 
 		refresh();
+	}
+
+	private renderLogsTab(
+		containerEl: HTMLElement,
+		config: QuestlineConfig,
+	): void {
+		const header = containerEl.createDiv({
+			cls: 'questline-dashboard-header-bar questline-logs-header',
+		});
+		const text = header.createDiv({
+			cls: 'questline-goals-header-text',
+		});
+		text.createEl('h2', {
+			cls: 'questline-dashboard-title',
+			text: 'Logs',
+		});
+		const summary = text.createEl('p', {
+			cls: 'questline-goals-summary',
+			text: 'Project status history, grouped by day.',
+		});
+
+		const actions = header.createDiv({
+			cls: 'questline-dashboard-actions',
+		});
+		this.addActionButton(actions, 'Search projects', 'search', () => {
+			this.openProjectSearch();
+		});
+
+		let entries: readonly StatusLogEntry[] = [];
+
+		const nav = containerEl.createDiv({
+			cls: 'questline-logs-nav',
+			attr: { role: 'tablist' },
+		});
+		const tabButtons = new Map<LogPage, HTMLButtonElement>();
+		const pages: readonly { id: LogPage; label: string }[] = [
+			{ id: 'home', label: 'Home' },
+			{ id: 'entries', label: 'Entries' },
+		];
+		for (const page of pages) {
+			const button = nav.createEl('button', {
+				cls: 'questline-logs-nav-button',
+				text: page.label,
+				attr: { type: 'button', role: 'tab' },
+			});
+			button.addEventListener('click', () => {
+				this.logPage = page.id;
+				if (page.id === 'home') {
+					this.logProject = '';
+				} else if (!this.logProject) {
+					this.logProject =
+						logProjectSummaries(entries)[0]?.projectPath ?? '';
+				}
+				project.value = this.logProject;
+				paint();
+			});
+			tabButtons.set(page.id, button);
+		}
+
+		const filtersActive = (): boolean =>
+			Boolean(
+				this.logSearch ||
+					this.logStatus ||
+					this.logPrevious ||
+					this.logSource ||
+					this.logRange !== 'all' ||
+					this.logFrom ||
+					this.logTo,
+			);
+
+		const controls = containerEl.createDiv({
+			cls: 'questline-projects-controls questline-logs-controls',
+		});
+		const search = controls.createEl('input', {
+			cls: 'questline-projects-search',
+			attr: { type: 'search', placeholder: 'Search this project' },
+		});
+		search.value = this.logSearch;
+		const project = controls.createEl('select', {
+			cls: 'questline-projects-select questline-logs-project',
+			attr: { 'aria-label': 'Choose project' },
+		});
+		project.value = this.logProject;
+		const range = controls.createEl('select', {
+			cls: 'questline-projects-select questline-logs-range',
+			attr: { 'aria-label': 'Filter by date range' },
+		});
+		for (const option of LOG_DATE_RANGE_OPTIONS) {
+			range.createEl('option', {
+				value: option.value,
+				text: option.label,
+			});
+		}
+		range.value = this.logRange;
+		const fromLabel = controls.createSpan({
+			cls: 'questline-logs-date-label',
+			text: 'From',
+		});
+		const from = controls.createEl('input', {
+			cls: 'questline-projects-select questline-logs-date',
+			attr: {
+				type: 'date',
+				'aria-label': 'From journal date',
+			},
+		});
+		from.value = this.logFrom;
+		const toLabel = controls.createSpan({
+			cls: 'questline-logs-date-label',
+			text: 'To',
+		});
+		const to = controls.createEl('input', {
+			cls: 'questline-projects-select questline-logs-date',
+			attr: {
+				type: 'date',
+				'aria-label': 'To journal date',
+			},
+		});
+		to.value = this.logTo;
+		const status = controls.createEl('select', {
+			cls: 'questline-projects-select questline-logs-status',
+			attr: { 'aria-label': 'Filter by new status' },
+		});
+		const previous = controls.createEl('select', {
+			cls: 'questline-projects-select questline-logs-previous',
+			attr: { 'aria-label': 'Filter by previous status' },
+		});
+		const source = controls.createEl('select', {
+			cls: 'questline-projects-select questline-logs-source',
+			attr: { 'aria-label': 'Filter by log source' },
+		});
+		source.createEl('option', { value: '', text: 'All sources' });
+		source.createEl('option', { value: 'note', text: 'Note block' });
+		source.createEl('option', { value: 'file', text: 'Separate file' });
+		source.value = this.logSource;
+		const clear = controls.createEl('button', {
+			cls: 'questline-projects-button',
+			text: 'Clear filters',
+			attr: { type: 'button' },
+		});
+		clear.toggleClass('is-hidden', !filtersActive());
+
+		const toggleCustomDates = (): void => {
+			const custom = range.value === 'custom';
+			fromLabel.toggleClass('is-hidden', !custom);
+			from.toggleClass('is-hidden', !custom);
+			toLabel.toggleClass('is-hidden', !custom);
+			to.toggleClass('is-hidden', !custom);
+		};
+		toggleCustomDates();
+
+		const body = containerEl.createDiv({ cls: 'questline-logs-body' });
+		const service =
+			this.logs ?? (this.logs = new StatusLogService(this.plugin.app));
+		const request = this.logRequest;
+
+		const setPage = (page: LogPage): void => {
+			for (const [id, button] of tabButtons) {
+				const active = id === page;
+				button.toggleClass('is-active', active);
+				button.setAttr('aria-selected', active ? 'true' : 'false');
+			}
+			controls.toggleClass('is-hidden', page !== 'entries');
+		};
+
+		const showHome = (): void => {
+			this.logPage = 'home';
+			paint();
+		};
+
+		const resetFilters = (): void => {
+			this.logSearch = '';
+			this.logStatus = '';
+			this.logPrevious = '';
+			this.logSource = '';
+			this.logRange = 'all';
+			this.logFrom = '';
+			this.logTo = '';
+			this.logLimit = 500;
+			search.value = '';
+			status.value = '';
+			previous.value = '';
+			source.value = '';
+			range.value = 'all';
+			from.value = '';
+			to.value = '';
+			toggleCustomDates();
+			paint();
+		};
+
+		const paint = (): void => {
+			if (this.logPage === 'entries' && !this.logProject) {
+				this.logProject =
+					logProjectSummaries(entries)[0]?.projectPath ?? '';
+				project.value = this.logProject;
+			}
+			clear.toggleClass('is-hidden', !filtersActive());
+			setPage(this.logPage);
+			if (this.logPage === 'home') {
+				this.renderLogsHome(body, entries, config, openProject);
+				return;
+			}
+
+			this.renderLogsEntries(
+				body,
+				entries,
+				config,
+				openProject,
+				showHome,
+				resetFilters,
+			);
+		};
+
+		const openProject = (path: string): void => {
+			this.logProject = path;
+			this.logPage = 'entries';
+			this.logSearch = '';
+			this.logStatus = '';
+			this.logPrevious = '';
+			this.logSource = '';
+			this.logLimit = 500;
+			search.value = '';
+			status.value = '';
+			previous.value = '';
+			source.value = '';
+			project.value = path;
+			paint();
+		};
+
+		search.addEventListener('input', () => {
+			this.logSearch = search.value;
+			this.logLimit = 500;
+			paint();
+		});
+		project.addEventListener('change', () => {
+			if (project.value) openProject(project.value);
+		});
+		range.addEventListener('change', () => {
+			this.logRange = range.value as LogDateRange;
+			this.logLimit = 500;
+			toggleCustomDates();
+			paint();
+		});
+		from.addEventListener('change', () => {
+			this.logFrom = from.value;
+			this.logLimit = 500;
+			paint();
+		});
+		to.addEventListener('change', () => {
+			this.logTo = to.value;
+			this.logLimit = 500;
+			paint();
+		});
+		status.addEventListener('change', () => {
+			this.logStatus = status.value;
+			this.logLimit = 500;
+			paint();
+		});
+		previous.addEventListener('change', () => {
+			this.logPrevious = previous.value;
+			this.logLimit = 500;
+			paint();
+		});
+		source.addEventListener('change', () => {
+			this.logSource = source.value as '' | LogSource;
+			this.logLimit = 500;
+			paint();
+		});
+		clear.addEventListener('click', resetFilters);
+		setPage(this.logPage);
+
+		void service.entriesFor(this.plugin.getIndex()).then((loaded) => {
+			if (request !== this.logRequest) return;
+
+			entries = loaded;
+			const summaries = logProjectSummaries(entries);
+			summary.setText(
+				entries.length === 0
+					? 'No entries yet'
+					: `${countLabel(
+							entries.length,
+							'entry',
+							'entries',
+						)} across ${countLabel(
+							summaries.length,
+							'project',
+							'projects',
+						)}`,
+			);
+
+			const projects = logProjectOptions(entries);
+			const counts = new Map(
+				summaries.map((item) => [
+					item.projectPath,
+					item.entryCount,
+				]),
+			);
+			for (const option of projects) {
+				project.createEl('option', {
+					value: option.value,
+					text: `${option.label} (${counts.get(option.value) ?? 0})`,
+				});
+			}
+			if (
+				!this.logProject ||
+				!projects.some((option) => option.value === this.logProject)
+			) {
+				this.logProject = summaries[0]?.projectPath ?? '';
+			}
+			project.value = this.logProject;
+
+			const options = logStatusOptions(
+				entries,
+				config.projectStatuses,
+			);
+			status.createEl('option', {
+				value: '',
+				text: 'All new statuses',
+			});
+			for (const option of options) {
+				status.createEl('option', {
+					value: option,
+					text: option,
+				});
+			}
+			if (!options.includes(this.logStatus)) {
+				this.logStatus = '';
+			}
+			status.value = this.logStatus;
+
+			const previousOptions = logPreviousStatusOptions(
+				entries,
+				config.projectStatuses,
+			);
+			previous.createEl('option', {
+				value: '',
+				text: 'All previous statuses',
+			});
+			for (const option of previousOptions) {
+				previous.createEl('option', {
+					value: option,
+					text: option,
+				});
+			}
+			if (!previousOptions.includes(this.logPrevious)) {
+				this.logPrevious = '';
+			}
+			previous.value = this.logPrevious;
+			paint();
+		});
+	}
+
+	private renderLogsHome(
+		body: HTMLElement,
+		entries: readonly StatusLogEntry[],
+		config: QuestlineConfig,
+		openProject: (path: string) => void,
+	): void {
+		body.empty();
+		if (entries.length === 0) {
+			const empty = body.createDiv({ cls: 'questline-logs-empty' });
+			empty.createDiv({
+				text: 'No status changes yet. Move a project to Waiting or On Hold to start the history.',
+			});
+			return;
+		}
+
+		const summaries = logProjectSummaries(entries);
+		const latest = summaries[0]?.latest;
+		const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+		const thisWeek = entries.filter(
+			(entry) => (entry.timestamp ?? 0) >= weekAgo,
+		).length;
+
+		const stats = body.createDiv({ cls: 'questline-logs-stats' });
+		this.renderLogStat(stats, 'Entries', String(entries.length));
+		this.renderLogStat(stats, 'Projects', String(summaries.length));
+		this.renderLogStat(stats, 'Last 7 days', String(thisWeek));
+		this.renderLogStat(
+			stats,
+			'Latest change',
+			latest?.dateKey || latest?.at || 'Unknown',
+		);
+
+		const projects = body.createEl('section', {
+			cls: 'questline-logs-home-section',
+		});
+		projects.createEl('h3', {
+			cls: 'questline-logs-home-title',
+			text: 'Projects',
+		});
+		const grid = projects.createDiv({
+			cls: 'questline-logs-home-projects',
+		});
+		for (const item of summaries) {
+			const card = grid.createDiv({
+				cls: 'questline-logs-project-card',
+			});
+			card.addClass(statusClass(item.latest.status));
+			const head = card.createDiv({
+				cls: 'questline-logs-project-head',
+			});
+			this.logProjectLink(
+				head,
+				item.projectPath,
+				item.projectName,
+				openProject,
+			);
+			head.createSpan({
+				cls: 'questline-logs-project-count',
+				text: countLabel(item.entryCount, 'entry', 'entries'),
+			});
+
+			const transition = card.createDiv({
+				cls: 'questline-logs-project-status',
+			});
+			transition.createSpan({
+				cls: `questline-dashboard-status ${statusClass(
+					item.latest.previous,
+				)}`,
+				text: item.latest.previous ?? 'No status',
+			});
+			transition.createSpan({ cls: 'questline-log-arrow', text: '→' });
+			transition.createSpan({
+				cls: `questline-dashboard-status ${statusClass(
+					item.latest.status,
+				)}`,
+				text: item.latest.status,
+			});
+
+			if (item.latest.reason) {
+				card.createDiv({
+					cls: 'questline-log-reason',
+					text: item.latest.reason,
+				});
+			}
+
+			const foot = card.createDiv({
+				cls: 'questline-logs-project-foot',
+			});
+			const date = foot.createSpan({
+				cls: 'questline-logs-project-date',
+			});
+			this.renderJournalDate(
+				date,
+				item.latest.dateKey,
+				`${item.latest.dateKey} ${item.latest.time}`.trim() ||
+					'Unknown date',
+			);
+			const view = foot.createEl('button', {
+				cls: 'questline-logs-project-open',
+				text: 'View log',
+				attr: { type: 'button' },
+			});
+			view.addEventListener('click', () => {
+				openProject(item.projectPath);
+			});
+		}
+
+		const activity = body.createEl('section', {
+			cls: 'questline-logs-home-section',
+		});
+		const activityHead = activity.createDiv({
+			cls: 'questline-logs-home-title-row',
+		});
+		activityHead.createEl('h3', {
+			cls: 'questline-logs-home-title',
+			text: 'Recent activity',
+		});
+
+		const recent = entries.slice(0, 5);
+		if (config.logStyle === 'minimal') {
+			this.renderLogsMinimal(activity, recent, openProject);
+		} else if (config.logStyle === 'cards') {
+			this.renderLogsCards(activity, recent, openProject);
+		} else {
+			this.renderLogsTimeline(activity, recent, openProject, true, false);
+		}
+	}
+
+	private renderLogStat(
+		containerEl: HTMLElement,
+		label: string,
+		value: string,
+	): void {
+		const stat = containerEl.createDiv({ cls: 'questline-logs-stat' });
+		stat.createDiv({
+			cls: 'questline-logs-stat-value',
+			text: value,
+		});
+		stat.createDiv({
+			cls: 'questline-logs-stat-label',
+			text: label,
+		});
+	}
+
+	private renderLogsEmpty(
+		body: HTMLElement,
+		text: string,
+		actionLabel: string,
+		run: () => void,
+	): void {
+		const empty = body.createDiv({ cls: 'questline-logs-empty' });
+		empty.createDiv({ text });
+		const button = empty.createEl('button', {
+			cls: 'questline-logs-project-open',
+			text: actionLabel,
+			attr: { type: 'button' },
+		});
+		button.addEventListener('click', run);
+	}
+
+	private renderLogsEntries(
+		body: HTMLElement,
+		entries: readonly StatusLogEntry[],
+		config: QuestlineConfig,
+		openProject: (path: string) => void,
+		showHome: () => void,
+		resetFilters: () => void,
+	): void {
+		body.empty();
+		if (!this.logProject) {
+			this.renderLogsEmpty(
+				body,
+				'Choose a project on Home to see its status entries.',
+				'Go to Home',
+				showHome,
+			);
+			return;
+		}
+
+		const projectEntries = filterLogEntries(entries, {
+			search: '',
+			status: '',
+			project: this.logProject,
+		});
+		const summary = logProjectSummaries(projectEntries)[0];
+		if (!summary) {
+			this.renderLogsEmpty(
+				body,
+				'No entries for this project yet.',
+				'Back to Home',
+				showHome,
+			);
+			return;
+		}
+
+		const bounds = logDateBounds(
+			this.logRange,
+			new Date(),
+			this.logFrom,
+			this.logTo,
+		);
+		const filtered = filterLogEntries(projectEntries, {
+			search: this.logSearch,
+			status: this.logStatus,
+			previous: this.logPrevious,
+			source: this.logSource || undefined,
+			from: bounds.from,
+			to: bounds.to,
+		});
+
+		const hero = body.createDiv({ cls: 'questline-logs-project-hero' });
+		const text = hero.createDiv({
+			cls: 'questline-logs-project-hero-text',
+		});
+		text.createDiv({
+			cls: 'questline-logs-eyebrow',
+			text: 'Project log',
+		});
+		const title = text.createEl('h3', {
+			cls: 'questline-logs-project-title',
+		});
+		const titleLink = this.noteLink(
+			title,
+			summary.projectPath,
+			`Open ${summary.projectName || summary.projectPath} note`,
+			'questline-logs-project-title-link',
+		);
+		titleLink.setText(summary.projectName || summary.projectPath);
+		const latestDate =
+			summary.latest.dateKey || summary.latest.at || 'Unknown date';
+		const meta = text.createDiv({
+			cls: 'questline-logs-project-meta',
+		});
+		meta.createSpan({
+			text: `${
+				filtered.length === projectEntries.length
+					? countLabel(projectEntries.length, 'entry', 'entries')
+					: `${filtered.length} of ${countLabel(
+							projectEntries.length,
+							'entry',
+							'entries',
+						)}`
+			} · Latest `,
+		});
+		this.renderJournalDate(
+			meta,
+			summary.latest.dateKey,
+			latestDate,
+		);
+
+		const actions = hero.createDiv({
+			cls: 'questline-logs-project-actions',
+		});
+		this.addActionButton(
+			actions,
+			'All projects',
+			'arrow-left',
+			showHome,
+		);
+
+		if (filtered.length === 0) {
+			this.renderLogsEmpty(
+				body,
+				'No entries match these filters.',
+				'Clear filters',
+				resetFilters,
+			);
+			return;
+		}
+
+		const visible = filtered.slice(0, this.logLimit);
+		const list = body.createDiv({
+			cls: 'questline-logs-project-entries',
+		});
+		if (config.logStyle === 'minimal') {
+			this.renderLogsMinimal(list, visible, openProject, false);
+		} else if (config.logStyle === 'cards') {
+			this.renderLogsCards(list, visible, openProject, false);
+		} else {
+			this.renderLogsTimeline(list, visible, openProject, false);
+		}
+
+		if (filtered.length > this.logLimit) {
+			const more = body.createEl('button', {
+				cls: 'questline-logs-more',
+				text: `Show older entries (${
+					filtered.length - this.logLimit
+				})`,
+				attr: { type: 'button' },
+			});
+			more.addEventListener('click', () => {
+				this.logLimit += 500;
+				this.renderLogsEntries(
+					body,
+					entries,
+					config,
+					openProject,
+					showHome,
+					resetFilters,
+				);
+			});
+		}
+	}
+
+	private renderLogsTimeline(
+		body: HTMLElement,
+		entries: readonly StatusLogEntry[],
+		openProject: (path: string) => void,
+		showProject = true,
+		showCounts = true,
+	): void {
+		const groups = groupLogEntries(entries);
+		const timeline = body.createDiv({ cls: 'questline-log-timeline' });
+
+		for (const group of groups) {
+			const day = timeline.createEl('section', {
+				cls: 'questline-log-day',
+			});
+			day.addClass(
+				statusClass(group.entries[0]?.status ?? null),
+			);
+
+			const header = day.createDiv({
+				cls: 'questline-log-day-header',
+			});
+			header.createSpan({ cls: 'questline-log-day-dot' });
+			const title = header.createSpan({
+				cls: 'questline-log-day-title',
+			});
+			this.renderJournalDate(
+				title,
+				group.dateKey,
+				group.label,
+			);
+			if (
+				group.dateKey &&
+				(group.label === 'Today' || group.label === 'Yesterday')
+			) {
+				const date = header.createSpan({
+					cls: 'questline-log-day-date',
+				});
+				this.renderJournalDate(
+					date,
+					group.dateKey,
+					group.dateKey,
+				);
+			}
+			if (showCounts) {
+				header.createSpan({
+					cls: 'questline-log-day-count',
+					text: countLabel(
+						group.entries.length,
+						'entry',
+						'entries',
+					),
+				});
+			}
+
+			const track = day.createDiv({ cls: 'questline-log-track' });
+			for (const entry of group.entries) {
+				const item = track.createDiv({
+					cls: 'questline-log-entry',
+				});
+				item.addClass(statusClass(entry.status));
+
+				const card = item.createDiv({
+					cls: 'questline-log-entry-row',
+				});
+				const separator = (): void => {
+					card.createSpan({
+						cls: 'questline-log-entry-sep',
+						attr: { 'aria-hidden': 'true' },
+					});
+				};
+
+				card.createSpan({
+					cls: 'questline-log-entry-time',
+					text: entry.time || '--:--',
+				});
+				separator();
+				if (showProject) {
+					this.logProjectLink(
+						card,
+						entry.projectPath,
+						entry.projectName,
+						openProject,
+					);
+					separator();
+				}
+				card.createSpan({
+					cls: `questline-dashboard-status ${statusClass(
+						entry.previous,
+					)}`,
+					text: entry.previous ?? 'No status',
+				});
+				card.createSpan({ cls: 'questline-log-arrow', text: '→' });
+				card.createSpan({
+					cls: `questline-dashboard-status ${statusClass(
+						entry.status,
+					)}`,
+					text: entry.status,
+				});
+				if (entry.reason) {
+					separator();
+					card.createSpan({
+						cls: 'questline-log-entry-reason',
+						text: entry.reason,
+					});
+				}
+			}
+		}
+	}
+
+	private renderLogsMinimal(
+		body: HTMLElement,
+		entries: readonly StatusLogEntry[],
+		openProject: (path: string) => void,
+		showProject = true,
+	): void {
+		for (const group of groupLogEntries(entries)) {
+			const day = body.createDiv({ cls: 'questline-log-day' });
+			const withDate =
+				group.label === 'Today' || group.label === 'Yesterday';
+			const heading = day.createEl('h3', {
+				cls: 'questline-log-day-title',
+			});
+			this.renderJournalDate(
+				heading,
+				group.dateKey,
+				withDate
+					? `${group.label} (${group.dateKey})`
+					: group.label,
+				'questline-log-day-date',
+			);
+			const list = day.createDiv({ cls: 'questline-logs-minimal' });
+			for (const entry of group.entries) {
+				const row = list.createDiv({
+					cls: 'questline-logs-minimal-row',
+				});
+				row.createSpan({
+					cls: 'questline-logs-minimal-time',
+					text: entry.time,
+				});
+				if (showProject) {
+					this.logProjectLink(
+						row,
+						entry.projectPath,
+						entry.projectName,
+						openProject,
+					);
+				}
+				row.createSpan({
+					cls: `questline-dashboard-status ${statusClass(
+						entry.previous,
+					)}`,
+					text: entry.previous ?? 'No status',
+				});
+				row.createSpan({ cls: 'questline-log-arrow', text: '→' });
+				row.createSpan({
+					cls: `questline-dashboard-status ${statusClass(
+						entry.status,
+					)}`,
+					text: entry.status,
+				});
+				if (entry.reason) {
+					row.createSpan({
+						cls: 'questline-logs-minimal-reason',
+						text: entry.reason,
+					});
+				}
+			}
+		}
+	}
+
+	private renderLogsCards(
+		body: HTMLElement,
+		entries: readonly StatusLogEntry[],
+		openProject: (path: string) => void,
+		showProject = true,
+	): void {
+		const grid = body.createDiv({ cls: 'questline-logs-cards' });
+		for (const entry of entries) {
+			const card = grid.createDiv({ cls: 'questline-log-card' });
+			const head = card.createDiv({
+				cls: 'questline-log-card-head',
+			});
+			const date = head.createSpan({
+				cls: 'questline-log-card-date',
+			});
+			this.renderJournalDate(
+				date,
+				entry.dateKey,
+				`${entry.dateKey} ${entry.time}`.trim(),
+			);
+			if (showProject) {
+				this.logProjectLink(
+					head,
+					entry.projectPath,
+					entry.projectName,
+					openProject,
+				);
+			}
+			const status = card.createDiv({
+				cls: 'questline-log-card-status',
+			});
+			status.createSpan({
+				cls: `questline-dashboard-status ${statusClass(
+					entry.previous,
+				)}`,
+				text: entry.previous ?? 'No status',
+			});
+			status.createSpan({ cls: 'questline-log-arrow', text: '→' });
+			status.createSpan({
+				cls: `questline-dashboard-status ${statusClass(entry.status)}`,
+				text: entry.status,
+			});
+			if (entry.reason) {
+				card.createDiv({
+					cls: 'questline-log-reason',
+					text: entry.reason,
+				});
+			}
+		}
+	}
+
+	private logProjectLink(
+		containerEl: HTMLElement,
+		path: string,
+		name: string,
+		openProject: (path: string) => void,
+	): HTMLElement {
+		const link = containerEl.createEl('a', {
+			cls: 'internal-link questline-log-project',
+			text: name || path,
+			attr: {
+				href: path,
+				'aria-label': `Open ${name || path} log`,
+			},
+		});
+		link.addEventListener('click', (event) => {
+			event.preventDefault();
+			openProject(path);
+		});
+
+		return link;
+	}
+
+	/**
+	 * Render a date as text, linked to the daily note when the journal has it.
+	 * An empty date key, or no journal folder, leaves the text plain.
+	 */
+	private renderJournalDate(
+		containerEl: HTMLElement,
+		dateKey: string,
+		text: string,
+		cls = '',
+	): void {
+		const value = journalDate(dateKey, this.journal);
+		if (!value.startsWith('[[')) {
+			if (cls) {
+				containerEl.createSpan({ cls, text });
+			} else {
+				containerEl.createSpan({ text });
+			}
+
+			return;
+		}
+
+		const link = containerEl.createEl('a', {
+			cls: `internal-link questline-journal-date${
+				cls ? ` ${cls}` : ''
+			}`,
+			text,
+			attr: {
+				href: dateKey,
+				'aria-label': `Open journal note ${dateKey}`,
+			},
+		});
+		link.addEventListener('click', (event) => {
+			this.openJournalDate(dateKey, event);
+		});
 	}
 
 	private renderProjectsBody(
@@ -3446,6 +4453,28 @@ export function registerDashboardView(plugin: QuestlinePlugin): void {
 		},
 	});
 	plugin.addCommand({
+		id: 'open-logs',
+		name: 'Open logs',
+		callback: () => {
+			void openDashboard(plugin, 'logs');
+		},
+	});
+	plugin.addCommand({
+		id: 'search-log-projects',
+		name: 'Search log projects',
+		checkCallback: (checking) => {
+			const view =
+				plugin.app.workspace.getActiveViewOfType(
+					QuestlineDashboardView,
+				);
+			if (!view?.isLogsTab()) return false;
+
+			if (!checking) view.openProjectSearch();
+
+			return true;
+		},
+	});
+	plugin.addCommand({
 		id: 'focus-board',
 		name: 'Focus board',
 		checkCallback: (checking) => {
@@ -3463,16 +4492,25 @@ export function registerDashboardView(plugin: QuestlinePlugin): void {
 }
 
 /** Focus the open dashboard, or open it in a new main-workspace tab. */
-export async function openDashboard(plugin: QuestlinePlugin): Promise<void> {
+export async function openDashboard(
+	plugin: QuestlinePlugin,
+	tab: DashboardTab = 'dashboard',
+): Promise<void> {
 	const { workspace } = plugin.app;
+	const show = (leaf: WorkspaceLeaf): void => {
+		const view = leaf.view;
+		if (view instanceof QuestlineDashboardView) view.showTab(tab);
+	};
 	const [existing] = workspace.getLeavesOfType(DASHBOARD_VIEW_TYPE);
 
 	if (existing) {
 		await workspace.revealLeaf(existing);
+		show(existing);
 
 		return;
 	}
 
 	const leaf = workspace.getLeaf('tab');
 	await leaf.setViewState({ type: DASHBOARD_VIEW_TYPE, active: true });
+	show(leaf);
 }

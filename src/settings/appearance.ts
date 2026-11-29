@@ -41,6 +41,26 @@ export function appearanceGroup(host: SettingsHost): SettingDefinitionGroup {
 				},
 			),
 			renderRow(
+				'Logs style',
+				'Minimal is a compact list. Cards shows one card per entry. Timeline groups entries on a quiet vertical rail with day markers and one-line rows.',
+				(setting) => {
+					setting.addDropdown((dropdown) =>
+						dropdown
+							.addOption('minimal', 'Minimal')
+							.addOption('cards', 'Cards')
+							.addOption('timeline', 'Timeline')
+							.setValue(plugin.settings.logStyle)
+							.onChange((value) => {
+								const logStyle: DashboardStyle =
+									value === 'minimal' || value === 'cards'
+										? value
+										: 'timeline';
+								void plugin.updateSettings({ logStyle });
+							}),
+					);
+				},
+			),
+			renderRow(
 				'Goals style',
 				'List shows goals in a sortable table. Cards groups goals by category when sorting by category. Board shows goals in category lanes.',
 				(setting) => {

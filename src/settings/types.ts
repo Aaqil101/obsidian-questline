@@ -95,6 +95,8 @@ export interface QuestlineSettings {
 	goalProjectsStyle: GoalProjectsStyle;
 	trackedTimeFormat: TrackedTimeFormat;
 	dashboardStyle: DashboardStyle;
+	/** How the Logs tab is laid out. */
+	logStyle: DashboardStyle;
 	goalsStyle: GoalsStyle;
 	projectsStyle: ProjectsStyle;
 	/** Whether board lanes stack vertically or sit side by side. */
@@ -185,6 +187,7 @@ export const DEFAULT_SETTINGS: QuestlineSettings = {
 	goalProjectsStyle: 'minimal',
 	trackedTimeFormat: 'decimal',
 	dashboardStyle: 'minimal',
+	logStyle: 'timeline',
 	goalsStyle: 'board',
 	projectsStyle: 'board',
 	boardDirection: 'horizontal',
@@ -242,6 +245,8 @@ export interface QuestlineConfig {
 	goalProjectsStyle: GoalProjectsStyle;
 	trackedTimeFormat: TrackedTimeFormat;
 	dashboardStyle: DashboardStyle;
+	/** How the Logs tab is laid out. */
+	logStyle: DashboardStyle;
 	goalsStyle: GoalsStyle;
 	projectsStyle: ProjectsStyle;
 	/** Whether board lanes stack vertically or sit side by side. */
@@ -357,6 +362,10 @@ function cleanDashboardStyle(value: unknown): DashboardStyle {
 		value === 'timeline'
 		? value
 		: DEFAULT_SETTINGS.dashboardStyle;
+}
+
+function cleanLogStyle(value: unknown): DashboardStyle {
+	return value === 'minimal' || value === 'cards' ? value : 'timeline';
 }
 
 function cleanGoalsStyle(value: unknown): GoalsStyle {
@@ -545,6 +554,7 @@ export function resolveConfig(
 		goalProjectsStyle: cleanGoalProjectsStyle(stored.goalProjectsStyle),
 		trackedTimeFormat: cleanTrackedTimeFormat(stored.trackedTimeFormat),
 		dashboardStyle: cleanDashboardStyle(stored.dashboardStyle),
+		logStyle: cleanLogStyle(stored.logStyle),
 		goalsStyle: cleanGoalsStyle(stored.goalsStyle),
 		projectsStyle: cleanProjectsStyle(stored.projectsStyle),
 		boardDirection: cleanBoardDirection(stored.boardDirection),
@@ -572,6 +582,7 @@ export function appearanceChanged(
 		next.trackedTimeFormat !== previous.trackedTimeFormat ||
 		next.useTimekeep !== previous.useTimekeep ||
 		next.dashboardStyle !== previous.dashboardStyle ||
+		next.logStyle !== previous.logStyle ||
 		next.goalsStyle !== previous.goalsStyle ||
 		next.projectsStyle !== previous.projectsStyle ||
 		next.boardDirection !== previous.boardDirection ||

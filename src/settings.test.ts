@@ -68,6 +68,7 @@ describe('resolveConfig', () => {
 		expect(config.goalProjectsStyle).toBe('minimal');
 		expect(config.trackedTimeFormat).toBe('decimal');
 		expect(config.dashboardStyle).toBe('minimal');
+		expect(config.logStyle).toBe('timeline');
 		expect(config.goalsStyle).toBe('board');
 		expect(config.projectsStyle).toBe('board');
 		expect(config.boardDirection).toBe('horizontal');
@@ -364,6 +365,19 @@ describe('resolveConfig', () => {
 		expect(invalid.dashboardStyle).toBe('minimal');
 	});
 
+	it('accepts log styles and falls back to timeline', () => {
+		expect(resolveConfig({ logStyle: 'minimal' }).logStyle).toBe('minimal');
+		expect(resolveConfig({ logStyle: 'cards' }).logStyle).toBe('cards');
+		expect(resolveConfig({ logStyle: 'timeline' }).logStyle).toBe(
+			'timeline',
+		);
+		expect(
+			resolveConfig({
+				logStyle: 'fancy' as typeof DEFAULT_SETTINGS.logStyle,
+			}).logStyle,
+		).toBe('timeline');
+	});
+
 	it('accepts the goals styles and falls back otherwise', () => {
 		expect(resolveConfig({ goalsStyle: 'list' }).goalsStyle).toBe('list');
 		expect(resolveConfig({ goalsStyle: 'cards' }).goalsStyle).toBe('cards');
@@ -418,6 +432,7 @@ describe('resolveConfig', () => {
 			resolveConfig({ trackedTimeFormat: 'readable' }),
 			resolveConfig({ useTimekeep: false }),
 			resolveConfig({ dashboardStyle: 'cards' }),
+			resolveConfig({ logStyle: 'cards' }),
 			resolveConfig({ goalsStyle: 'list' }),
 			resolveConfig({ goalsStyle: 'cards' }),
 			resolveConfig({ projectsStyle: 'table' }),
