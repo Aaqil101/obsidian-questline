@@ -3863,7 +3863,7 @@ export class QuestlineDashboardView extends ItemView {
 		}));
 		const options = boardMoveOptions(lanes, ref.lane);
 
-		const menu = document.body.createDiv({
+		const menu = activeDocument.body.createDiv({
 			cls: 'questline-board-move-menu',
 			attr: { role: 'menu', tabindex: '-1' },
 		});
@@ -3941,7 +3941,7 @@ export class QuestlineDashboardView extends ItemView {
 
 			event.preventDefault();
 			const index = items.indexOf(
-				document.activeElement as HTMLButtonElement,
+				activeDocument.activeElement as HTMLButtonElement,
 			);
 			let next = 0;
 			if (event.key === 'ArrowDown') {
@@ -3969,7 +3969,7 @@ export class QuestlineDashboardView extends ItemView {
 			this.closeBoardMoveMenu(false);
 		};
 
-		document.addEventListener('pointerdown', onPointerDown, true);
+		activeDocument.addEventListener('pointerdown', onPointerDown, true);
 		window.addEventListener('scroll', onDismiss, true);
 		window.addEventListener('resize', onDismiss);
 		menu.addEventListener('keydown', onKeyDown);
@@ -3979,7 +3979,7 @@ export class QuestlineDashboardView extends ItemView {
 			menu,
 			trigger,
 			cleanup: () => {
-				document.removeEventListener(
+				activeDocument.removeEventListener(
 					'pointerdown',
 					onPointerDown,
 					true,
