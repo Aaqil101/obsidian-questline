@@ -65,7 +65,7 @@ describe('resolveConfig', () => {
 		expect(config.statusLogMode).toBe('note');
 		expect(config.openAfterCreate).toBe(true);
 		expect(config.progressBarStyle).toBe('threshold');
-		expect(config.goalProjectsStyle).toBe('minimal');
+		expect(config.goalProjectsStyle).toBe('dashboard');
 		expect(config.trackedTimeFormat).toBe('decimal');
 		expect(config.dashboardStyle).toBe('minimal');
 		expect(config.logStyle).toBe('timeline');
@@ -327,7 +327,7 @@ describe('resolveConfig', () => {
 				'list' as typeof DEFAULT_SETTINGS.goalProjectsStyle,
 		});
 
-		expect(invalid.goalProjectsStyle).toBe('minimal');
+		expect(invalid.goalProjectsStyle).toBe('dashboard');
 	});
 
 	it('accepts the tracked time formats and falls back otherwise', () => {
@@ -428,7 +428,7 @@ describe('resolveConfig', () => {
 		const base = resolveConfig(DEFAULT_SETTINGS);
 		const changes = [
 			resolveConfig({ progressBarStyle: 'normal' }),
-			resolveConfig({ goalProjectsStyle: 'dashboard' }),
+			resolveConfig({ goalProjectsStyle: 'minimal' }),
 			resolveConfig({ trackedTimeFormat: 'readable' }),
 			resolveConfig({ useTimekeep: false }),
 			resolveConfig({ dashboardStyle: 'cards' }),

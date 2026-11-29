@@ -184,7 +184,7 @@ export const DEFAULT_SETTINGS: QuestlineSettings = {
 	statusLogMode: 'note',
 	openAfterCreate: true,
 	progressBarStyle: 'threshold',
-	goalProjectsStyle: 'minimal',
+	goalProjectsStyle: 'dashboard',
 	trackedTimeFormat: 'decimal',
 	dashboardStyle: 'minimal',
 	logStyle: 'timeline',
