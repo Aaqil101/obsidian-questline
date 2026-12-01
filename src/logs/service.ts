@@ -63,11 +63,11 @@ export class StatusLogService {
 		index: QuestlineIndex,
 	): Promise<StatusLogEntry[]> {
 		const files = this.app.vault.getMarkdownFiles().filter((file) => {
-			if (file.path.endsWith('.status-log.md')) return true;
-
 			const type = this.frontmatter(file)?.type;
+			if (type === 'questline-status-log') return true;
 
-			return type === 'questline-status-log';
+			// Older builds used the `.status-log.md` suffix alone.
+			return file.path.endsWith('.status-log.md');
 		});
 		const entries: StatusLogEntry[] = [];
 		const seen = new Set<string>();

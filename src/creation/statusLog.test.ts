@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { JournalDates } from '../journal/dates';
 import {
+	appendLinesToListLog,
 	appendToListLog,
 	appendToNoteLog,
 	formatLogTimestamp,
@@ -10,6 +11,8 @@ import {
 	statusLogFileContent,
 	statusLogPathFor,
 	statusLogRename,
+	takeListLogEntries,
+	takeNoteLog,
 } from './statusLog';
 
 const NOW = new Date(2026, 10, 27, 14, 32, 5);
@@ -216,20 +219,89 @@ describe('appendToListLog', () => {
 	});
 });
 
+describe('takeNoteLog', () => {
+	it('returns the hidden block entries and removes the block', () => {
+		const content = [
+			'---',
+			'tags: project',
+			'---',
+			'',
+			`${STATUS_LOG_MARKER}`,
+			LINE,
+			'- [at:: 2026-11-28 09:00:00] [status:: In Progress]',
+			'%%',
+			'',
+			'# Project',
+		].join('\n');
+		const taken = takeNoteLog(content);
+
+		expect(taken?.entries).toEqual([
+			LINE,
+			'- [at:: 2026-11-28 09:00:00] [status:: In Progress]',
+		]);
+		expect(taken?.content).toBe('---\ntags: project\n---\n\n# Project');
+	});
+
+	it('converts an older callout into entries', () => {
+		const content = [
+			'> [!questline-log]- Status log',
+			`> ${LINE}`,
+			'',
+			'Body',
+		].join('\n');
+		const taken = takeNoteLog(content);
+
+		expect(taken?.entries).toEqual([LINE]);
+		expect(taken?.content).toBe('Body');
+	});
+
+	it('returns null without history', () => {
+		expect(takeNoteLog('# Project\n')).toBeNull();
+	});
+});
+
+describe('appendLinesToListLog', () => {
+	it('appends every entry once', () => {
+		const content = '# Status log\n\n';
+		const once = appendLinesToListLog(content, [LINE, 'second']);
+
+		expect(once).toBe(`# Status log\n\n${LINE}\nsecond\n`);
+		expect(appendLinesToListLog(once, [LINE, 'second'])).toBe(once);
+	});
+});
+
+describe('takeListLogEntries', () => {
+	it('keeps only Questline entry lines', () => {
+		const content = [
+			'# Project data',
+			'',
+			LINE,
+			'- a user task',
+			'  - ' + LINE,
+			'- [at:: 2026-11-28 09:00:00] [status:: In Progress]',
+		].join('\n');
+
+		expect(takeListLogEntries(content)).toEqual([
+			LINE,
+			'- [at:: 2026-11-28 09:00:00] [status:: In Progress]',
+		]);
+	});
+});
+
 describe('statusLogPathFor', () => {
 	it('places the log beside its project note', () => {
 		expect(statusLogPathFor('projects/Hero - Test.md')).toBe(
-			'projects/Hero - Test.status-log.md',
+			'projects/Hero - Test.data.md',
 		);
-		expect(statusLogPathFor('Hero.md')).toBe('Hero.status-log.md');
+		expect(statusLogPathFor('Hero.md')).toBe('Hero.data.md');
 		expect(statusLogPathFor('Name/Name.md')).toBe(
-			'Name/Name.status-log.md',
+			'Name/Name.data.md',
 		);
 	});
 
 	it('normalizes Windows separators', () => {
 		expect(statusLogPathFor('projects\\Hero.md')).toBe(
-			'projects/Hero.status-log.md',
+			'projects/Hero.data.md',
 		);
 	});
 });
@@ -240,7 +312,7 @@ describe('statusLogFileContent', () => {
 
 		expect(content).toContain('type: questline-status-log');
 		expect(content).toContain('project: "[[projects/Hero - Test]]"');
-		expect(content).toContain('# Status log');
+		expect(content).toContain('# Project data');
 	});
 });
 
@@ -249,8 +321,8 @@ describe('statusLogRename', () => {
 		expect(
 			statusLogRename('projects/Old.md', 'projects/New.md'),
 		).toEqual({
-			from: 'projects/Old.status-log.md',
-			to: 'projects/New.status-log.md',
+			from: 'projects/Old.data.md',
+			to: 'projects/New.data.md',
 		});
 	});
 

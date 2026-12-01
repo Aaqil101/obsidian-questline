@@ -221,17 +221,85 @@ export function appendToListLog(content: string, line: string): string {
 	return `${content}\n${line}\n`;
 }
 
-/** The sibling log path for a project note: `<name>.status-log.md`. */
+/** Append several entries, skipping any the file already contains. */
+export function appendLinesToListLog(
+	content: string,
+	lines: readonly string[],
+): string {
+	let next = content;
+	for (const line of lines) next = appendToListLog(next, line);
+
+	return next;
+}
+
+const LIST_LOG_ENTRY = /^-\s+\[at::\s/;
+
+/** The Questline entry lines in a sibling data note. */
+export function takeListLogEntries(content: string): string[] {
+	return content
+		.split(/\r?\n/)
+		.map((line) => line.trimEnd())
+		.filter((line) => LIST_LOG_ENTRY.test(line));
+}
+
+export interface NoteLogTake {
+	/** The status entries that were removed from the note, in order. */
+	entries: string[];
+	/** The note with the managed block removed. */
+	content: string;
+}
+
+function joinNote(head: string, body: string): string {
+	const rest = body.replace(/^\s+/, '');
+
+	if (!head) return rest;
+
+	return rest ? `${head}\n\n${rest}` : `${head}\n`;
+}
+
+/**
+ * Remove the note's status history and return it, so a caller can move the
+ * entries into a sibling log file. Handles the hidden block and the older
+ * callout format.
+ */
+export function takeNoteLog(content: string): NoteLogTake | null {
+	const frontmatter = FRONTMATTER.exec(content);
+	const head = frontmatter ? frontmatter[0].replace(/\s+$/, '') : '';
+	let body = frontmatter ? content.slice(frontmatter[0].length) : content;
+
+	const note = readNoteBlock(body);
+	if (note) {
+		const entries = note.raw
+			.split(/\r?\n/)
+			.slice(1, -1)
+			.map((line) => line.trim())
+			.filter(Boolean);
+		body = removeBlock(body, note.index, note.end);
+
+		return { entries, content: joinNote(head, body) };
+	}
+
+	const callout = readCallout(body);
+	if (callout) {
+		body = removeBlock(body, callout.index, callout.end);
+
+		return { entries: callout.entries, content: joinNote(head, body) };
+	}
+
+	return null;
+}
+
+/** The sibling data path for a project note: `<name>.data.md`. */
 export function statusLogPathFor(projectPath: string): string {
 	const path = projectPath.replace(/\\/g, '/');
 	const slash = path.lastIndexOf('/');
 	const folder = slash < 0 ? '' : path.slice(0, slash + 1);
 	const name = path.slice(slash + 1).replace(/\.md$/i, '');
 
-	return `${folder}${name}.status-log.md`;
+	return `${folder}${name}.data.md`;
 }
 
-/** The initial content of a sibling log note, with a project link. */
+/** The initial content of a sibling data note, with a project link. */
 export function statusLogFileContent(projectPath: string): string {
 	const link = projectPath
 		.replace(/\\/g, '/')
@@ -244,7 +312,7 @@ export function statusLogFileContent(projectPath: string): string {
 		`project: "[[${link}]]"`,
 		'---',
 		'',
-		'# Status log',
+		'# Project data',
 		'',
 		'',
 	].join('\n');

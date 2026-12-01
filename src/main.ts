@@ -1,6 +1,8 @@
 import { Notice, Plugin, TFile, TFolder } from 'obsidian';
 import { autoMoveWaitingProjects } from './creation/autoMove';
+import { moveNoteLogsToFiles, mergeLogsIntoNotes } from './creation/statusLogFiles';
 import { statusLogRename } from './creation/statusLog';
+import { collectJournalDates } from './journal/collect';
 import { QuestlineIndexService } from './index/service';
 import { createVaultReader, WINDOW_TIMERS } from './index/source';
 import type { QuestlineIndex } from './index/types';
@@ -109,12 +111,96 @@ export default class QuestlinePlugin extends Plugin {
 		// input already reads the value that was just typed.
 		this.config = this.buildConfig();
 		const onlyAppearanceChanged = appearanceChanged(previous, this.config);
+		const movingLogs =
+			previous.statusLogMode !== 'file' &&
+			this.config.statusLogMode === 'file';
+		const mergingLogs =
+			previous.statusLogMode === 'file' &&
+			this.config.statusLogMode !== 'file';
 		await this.saveSettings();
 
 		if (await this.questline.setConfig(this.config)) {
 			this.questline.scheduleRefresh();
 		} else if (onlyAppearanceChanged) {
 			this.questline.notifyRefresh();
+		}
+
+		if (movingLogs) await this.moveStatusLogsToFiles();
+		else if (mergingLogs) await this.mergeStatusLogsIntoNotes();
+	}
+
+	/** Put every project's in-note status history in its sibling data file. */
+	private async moveStatusLogsToFiles(): Promise<void> {
+		try {
+			const index = await this.questline.refresh();
+			const journal = this.config.lifecycleDates
+				? collectJournalDates(this.app.vault, this.config)
+				: undefined;
+			const result = await moveNoteLogsToFiles(
+				this.app,
+				index,
+				journal,
+			);
+
+			if (result.notes > 0) {
+				const entries =
+					result.entries === 1 ? 'entry' : 'entries';
+				const notes = result.notes === 1 ? 'project' : 'projects';
+				const work = result.work > 0 ? ' and work fields' : '';
+				new Notice(
+					`Moved ${result.entries} status ${entries}${work} from ${result.notes} ${notes} into separate data files.`,
+				);
+				this.questline.scheduleRefresh();
+			}
+
+			if (result.failed > 0) {
+				new Notice(
+					`Questline could not move the status history for ${result.failed} ${
+						result.failed === 1 ? 'project' : 'projects'
+					}.`,
+				);
+			}
+		} catch {
+			new Notice(
+				'Questline could not move the status history into separate files.',
+			);
+		}
+	}
+
+	/** Merge each sibling data file back into its project note. */
+	private async mergeStatusLogsIntoNotes(): Promise<void> {
+		try {
+			const index = await this.questline.refresh();
+			const journal = this.config.lifecycleDates
+				? collectJournalDates(this.app.vault, this.config)
+				: undefined;
+			const result = await mergeLogsIntoNotes(
+				this.app,
+				index,
+				journal,
+			);
+
+			if (result.files > 0) {
+				const notes = result.notes === 1 ? 'project' : 'projects';
+				new Notice(
+					`Merged the data from ${result.files} ${
+						result.files === 1 ? 'file' : 'files'
+					} back into ${result.notes} ${notes}.`,
+				);
+				this.questline.scheduleRefresh();
+			}
+
+			if (result.failed > 0) {
+				new Notice(
+					`Questline could not merge the data for ${result.failed} ${
+						result.failed === 1 ? 'project' : 'projects'
+					}.`,
+				);
+			}
+		} catch {
+			new Notice(
+				'Questline could not merge the separate files back into the project notes.',
+			);
 		}
 	}
 
@@ -166,6 +252,21 @@ export default class QuestlinePlugin extends Plugin {
 		this.registerEvent(this.app.metadataCache.on('changed', refresh));
 		this.registerEvent(
 			this.app.metadataCache.on('deleted', (file) => {
+				this.questline.forget(file.path);
+				refresh();
+			}),
+		);
+		this.registerEvent(
+			this.app.vault.on('delete', (file) => {
+				if (file instanceof TFolder) {
+					refresh();
+					return;
+				}
+
+				if (!(file instanceof TFile) || file.extension !== 'md') {
+					return;
+				}
+
 				this.questline.forget(file.path);
 				refresh();
 			}),

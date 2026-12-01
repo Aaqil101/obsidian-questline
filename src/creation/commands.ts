@@ -4,6 +4,7 @@ import type QuestlinePlugin from '../main';
 import { collectJournalDates } from '../journal/collect';
 import { journalDate } from '../journal/dates';
 import { readTemplate } from '../templates/notes';
+import { isTimekeepInstalled } from '../timekeep/timekeep';
 import { GoalModal } from './goalModal';
 import { confirmCollision } from './confirmModal';
 import { ensureAuthorNotes } from './authorNotes';
@@ -19,6 +20,10 @@ import { sameStatus, type LifecycleDateOverrides } from './lifecycle';
 import { decideCompletedDates } from './statusChange';
 import { ProjectModal } from './projectModal';
 import { migrateNoteLog } from './statusLog';
+import { moveNoteLogsToFiles, mergeLogsIntoNotes } from './statusLogFiles';
+import { insertWorkBlock, defaultWorkStart, type WorkDates } from './work';
+import { writeProjectWork } from './workStorage';
+import { askParkedReason } from './parkedReasonModal';
 import { registerGoalTemplateCommands } from './templateManager';
 import {
 	announceMissingTemplate,
@@ -41,6 +46,20 @@ export function registerCreationCommands(plugin: QuestlinePlugin): void {
 		name: 'Convert status log blocks',
 		callback: () => {
 			void convertStatusLogBlocks(plugin);
+		},
+	});
+	plugin.addCommand({
+		id: 'move-status-logs-to-files',
+		name: 'Move status history and work fields to separate files',
+		callback: () => {
+			void moveStatusLogsToFiles(plugin);
+		},
+	});
+	plugin.addCommand({
+		id: 'merge-status-logs-into-notes',
+		name: 'Merge status history and work fields into project notes',
+		callback: () => {
+			void mergeStatusLogsIntoNotes(plugin);
 		},
 	});
 	registerGoalTemplateCommands(plugin);
@@ -77,6 +96,100 @@ async function convertStatusLogBlocks(
 					converted === 1 ? 'block' : 'blocks'
 				}.`,
 	);
+}
+
+/** Move in-note history into sibling files, for the separate-file setting. */
+async function moveStatusLogsToFiles(plugin: QuestlinePlugin): Promise<void> {
+	if (plugin.getConfig().statusLogMode !== 'file') {
+		new Notice(
+			'Set History and work location to Separate file before moving history.',
+		);
+
+		return;
+	}
+
+	const config = plugin.getConfig();
+	const journal = config.lifecycleDates
+		? collectJournalDates(plugin.app.vault, config)
+		: undefined;
+	const result = await moveNoteLogsToFiles(
+		plugin.app,
+		plugin.getIndex(),
+		journal,
+	);
+	if (result.notes === 0) {
+		new Notice(
+			result.failed > 0
+				? `Questline could not move the status history for ${result.failed} ${
+						result.failed === 1 ? 'project' : 'projects'
+					}.`
+				: 'All status history and work fields are already in separate files.',
+		);
+
+		return;
+	}
+
+	const notes = result.notes === 1 ? 'project' : 'projects';
+	if (result.failed > 0) {
+		new Notice(
+			`Moved status history and work fields from ${result.notes} ${notes}. ${result.failed} ${
+				result.failed === 1 ? 'project' : 'projects'
+			} could not be moved.`,
+		);
+
+		return;
+	}
+
+	new Notice(
+		`Moved status history and work fields from ${result.notes} ${notes}.`,
+	);
+}
+
+/** Merge sibling files back into notes, for the in-note setting. */
+async function mergeStatusLogsIntoNotes(
+	plugin: QuestlinePlugin,
+): Promise<void> {
+	const config = plugin.getConfig();
+	if (config.statusLogMode !== 'note') {
+		new Notice(
+			'Set History and work location to In the project note before merging.',
+		);
+
+		return;
+	}
+
+	const journal = config.lifecycleDates
+		? collectJournalDates(plugin.app.vault, config)
+		: undefined;
+	const result = await mergeLogsIntoNotes(
+		plugin.app,
+		plugin.getIndex(),
+		journal,
+	);
+	if (result.files === 0) {
+		new Notice(
+			result.failed > 0
+				? `Questline could not merge the data for ${result.failed} ${
+						result.failed === 1 ? 'project' : 'projects'
+					}.`
+				: 'No separate data files to merge.',
+		);
+
+		return;
+	}
+
+	const notes = result.notes === 1 ? 'project' : 'projects';
+	if (result.failed > 0) {
+		new Notice(
+			`Merged data into ${result.notes} ${notes}. ${result.failed} ${
+				result.failed === 1 ? 'project' : 'projects'
+			} could not be merged.`,
+		);
+
+		return;
+	}
+
+	new Notice(`Merged the data from separate files into ${result.notes} ${notes}.`);
 }
 
 export function openGoalModal(plugin: QuestlinePlugin): void {
@@ -188,6 +301,23 @@ async function createProject(
 			dates = result;
 		}
 
+		let onHoldReason: string[] = [];
+		if (
+			config.lifecycleDates &&
+			sameStatus(status, config.onHoldStatus)
+		) {
+			const reason = await askParkedReason(
+				app,
+				draft.title.trim() || 'This project',
+				'on_hold',
+			);
+			if (reason === null) return;
+			onHoldReason = reason
+				.split(/\r?\n/)
+				.map((line) => line.trim())
+				.filter(Boolean);
+		}
+
 		const plan = planProject(
 			draft,
 			{
@@ -211,8 +341,46 @@ async function createProject(
 				journal,
 			);
 		}
+		if (onHoldReason.length === 1) {
+			plan.note.frontmatter.on_hold_reason = onHoldReason[0];
+		} else if (onHoldReason.length > 1) {
+			plan.note.frontmatter.on_hold_reason = onHoldReason;
+		}
+		let workBlock: Partial<WorkDates> | null = null;
+		if (dates.work) {
+			workBlock = dates.work;
+		} else if (
+			config.useTimekeep &&
+			isTimekeepInstalled(app) &&
+			sameStatus(status, config.startedStatus)
+		) {
+			workBlock = defaultWorkStart(
+				plan.note.body,
+				plan.note.frontmatter,
+				null,
+				now,
+				true,
+			);
+		}
+
+		if (workBlock && config.statusLogMode !== 'file') {
+			plan.note.body = insertWorkBlock(
+				plan.note.body,
+				workBlock,
+				journal,
+			);
+		}
 
 		const file = await writeCreation(app, plan);
+		if (workBlock && config.statusLogMode === 'file') {
+			await writeProjectWork(
+				app,
+				file.path,
+				config,
+				workBlock,
+				journal,
+			);
+		}
 		rememberProjectAuthors(plugin, draft.author);
 		if (config.authorWikilink) {
 			await ensureAuthorNotes(app, config, draft.author, file.path);
