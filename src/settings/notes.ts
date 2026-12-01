@@ -161,6 +161,7 @@ function renderTemplatesPage(
 		placeholder: 'Built-in goal template',
 		normalize,
 		commit: (path) => plugin.updateSettings({ goalTemplate: path }),
+		folder: settings.templateFolder,
 	});
 
 	const project = new Setting(card)
@@ -172,6 +173,7 @@ function renderTemplatesPage(
 		placeholder: 'Built-in project template',
 		normalize,
 		commit: (path) => plugin.updateSettings({ projectTemplate: path }),
+		folder: settings.templateFolder,
 	});
 
 	const author = new Setting(card)
@@ -183,6 +185,7 @@ function renderTemplatesPage(
 		placeholder: 'Built-in author template',
 		normalize,
 		commit: (path) => plugin.updateSettings({ authorTemplate: path }),
+		folder: settings.templateFolder,
 	});
 
 	const starter = group(containerEl, 'Starter templates');
@@ -199,7 +202,10 @@ function renderTemplatesPage(
 		value: settings.templateFolder,
 		placeholder: 'templates',
 		normalize: folderNormalizer(plugin),
-		commit: (path) => plugin.updateSettings({ templateFolder: path }),
+		commit: async (path) => {
+			await plugin.updateSettings({ templateFolder: path });
+			host.refresh();
+		},
 	});
 
 	const create = new Setting(starter)

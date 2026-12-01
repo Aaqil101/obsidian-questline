@@ -44,6 +44,13 @@ function vaultNotes(app: App): TFile[] {
 	);
 }
 
+/** True when a path is the folder itself or sits under it. */
+function inFolder(path: string, folder: string | undefined): boolean {
+	const base = folder?.trim().replace(/^\/+|\/+$/g, '') ?? '';
+
+	return !base || path === base || path.startsWith(`${base}/`);
+}
+
 /** Popover suggestions while a folder row is being typed into. */
 class FolderSuggest extends AbstractInputSuggest<TFolder> {
 	constructor(app: App, inputEl: HTMLInputElement) {
@@ -75,7 +82,11 @@ class FolderSuggest extends AbstractInputSuggest<TFolder> {
 
 /** Popover suggestions while a note row is being typed into. */
 class NoteSuggest extends AbstractInputSuggest<TFile> {
-	constructor(app: App, inputEl: HTMLInputElement) {
+	constructor(
+		app: App,
+		inputEl: HTMLInputElement,
+		private readonly folder?: string,
+	) {
 		super(app, inputEl);
 		this.onSelect((note) => {
 			this.setValue(note.path);
@@ -87,6 +98,7 @@ class NoteSuggest extends AbstractInputSuggest<TFile> {
 		const needle = query.trim().replace(/^\/+/, '').toLowerCase();
 
 		return vaultNotes(this.app)
+			.filter((note) => inFolder(note.path, this.folder))
 			.filter((note) => !needle || note.path.toLowerCase().includes(needle))
 			.slice(0, SUGGEST_LIMIT);
 	}
@@ -129,6 +141,7 @@ export class NotePickModal extends FuzzySuggestModal<TFile> {
 	constructor(
 		app: App,
 		private readonly onPick: (path: string) => void,
+		private readonly folder?: string,
 	) {
 		super(app);
 		this.emptyStateText = 'No note matches that.';
@@ -136,11 +149,17 @@ export class NotePickModal extends FuzzySuggestModal<TFile> {
 
 	async onOpen(): Promise<void> {
 		await super.onOpen();
-		this.setPlaceholder('Jump to a note.');
+		this.setPlaceholder(
+			this.folder
+				? `Jump to a note in ${this.folder}.`
+				: 'Jump to a note.',
+		);
 	}
 
 	getItems(): TFile[] {
-		return vaultNotes(this.app);
+		return vaultNotes(this.app).filter((note) =>
+			inFolder(note.path, this.folder),
+		);
 	}
 
 	getItemText(item: TFile): string {
@@ -162,6 +181,8 @@ export interface FolderRowOptions {
 	normalize: (raw: string) => string;
 	/** Store the normalized path, and do whatever moving it implies. */
 	commit: (path: string) => void | Promise<void>;
+	/** Limit note suggestions and browse results to this folder. */
+	folder?: string;
 }
 
 /** A note row uses the same options as a folder row. */
@@ -203,7 +224,7 @@ function pathRow(
 		});
 
 		if (kind === 'folder') new FolderSuggest(options.app, text.inputEl);
-		else new NoteSuggest(options.app, text.inputEl);
+		else new NoteSuggest(options.app, text.inputEl, options.folder);
 	});
 
 	row.addExtraButton((button) =>
@@ -220,7 +241,7 @@ function pathRow(
 				};
 
 				if (kind === 'folder') new FolderPickModal(options.app, pick).open();
-				else new NotePickModal(options.app, pick).open();
+				else new NotePickModal(options.app, pick, options.folder).open();
 			}),
 	);
 
@@ -249,6 +270,10 @@ export function attachFolderSuggest(app: App, inputEl: HTMLInputElement): void {
 }
 
 /** Attach note typeahead to an input outside a settings row. */
-export function attachNoteSuggest(app: App, inputEl: HTMLInputElement): void {
-	new NoteSuggest(app, inputEl);
+export function attachNoteSuggest(
+	app: App,
+	inputEl: HTMLInputElement,
+	folder?: string,
+): void {
+	new NoteSuggest(app, inputEl, folder);
 }

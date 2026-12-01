@@ -267,15 +267,19 @@ class GoalTemplateModal extends Modal {
 
 	private chooseExisting(): void {
 		this.close();
-		new NotePickModal(this.app, (path) => {
-			void setExistingTemplate(this.plugin, this.goal, path).catch(
-				(error) => {
-					new Notice(
-						`Questline could not set the template: ${errorMessage(error)}`,
-					);
-				},
-			);
-		}).open();
+		new NotePickModal(
+			this.app,
+			(path) => {
+				void setExistingTemplate(this.plugin, this.goal, path).catch(
+					(error) => {
+						new Notice(
+							`Questline could not set the template: ${errorMessage(error)}`,
+						);
+					},
+				);
+			},
+			this.plugin.getConfig().templateFolder,
+		).open();
 	}
 
 	private action(

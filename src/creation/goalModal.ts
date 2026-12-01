@@ -160,19 +160,28 @@ export class GoalModal extends Modal {
 		existingTemplateRow = new Setting(contentEl)
 			.setName('Template note')
 			.setDesc(
-				'Pick a template note already in your vault. Create one ' +
-					'first with Create starter templates if you have none.',
+				this.config.templateFolder
+					? `Pick a template note from ${this.config.templateFolder}. Create one with Create starter templates if none exist.`
+					: 'Pick a template note already in your vault. Create one first with Create starter templates if you have none.',
 			)
 			.addText((text) => {
 				inputs.templatePath = text;
 				text.setPlaceholder('Project template');
-				attachTemplateSuggest(this.app, text.inputEl);
+				attachTemplateSuggest(
+					this.app,
+					text.inputEl,
+					this.config.templateFolder,
+				);
 			})
 			.addButton((button) =>
 				button.setButtonText('Browse').onClick(() => {
-					pickTemplate(this.app, (path) => {
-						inputs.templatePath?.setValue(path);
-					});
+					pickTemplate(
+						this.app,
+						(path) => {
+							inputs.templatePath?.setValue(path);
+						},
+						this.config.templateFolder,
+					);
 				}),
 			);
 		existingTemplateRow.settingEl.toggle(false);

@@ -30,9 +30,14 @@ export function isTemplateNote(app: App, file: TFile): boolean {
 }
 
 /** Every template note, sorted by path. */
-export function templateNotes(app: App): TFile[] {
+export function templateNotes(app: App, folder?: string): TFile[] {
+	const base = folder?.trim().replace(/^\/+|\/+$/g, '') ?? '';
+	const inFolder = (path: string): boolean =>
+		!base || path === base || path.startsWith(`${base}/`);
+
 	return app.vault
 		.getMarkdownFiles()
+		.filter((file) => inFolder(file.path))
 		.filter((file) => isTemplateNote(app, file))
 		.sort((left, right) =>
 			left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
@@ -40,7 +45,11 @@ export function templateNotes(app: App): TFile[] {
 }
 
 class TemplateSuggest extends AbstractInputSuggest<TFile> {
-	constructor(app: App, inputEl: HTMLInputElement) {
+	constructor(
+		app: App,
+		inputEl: HTMLInputElement,
+		private readonly folder?: string,
+	) {
 		super(app, inputEl);
 		this.onSelect((file) => {
 			this.setValue(file.path);
@@ -51,7 +60,7 @@ class TemplateSuggest extends AbstractInputSuggest<TFile> {
 	protected getSuggestions(query: string): TFile[] {
 		const needle = query.trim().toLowerCase();
 
-		return templateNotes(this.app)
+		return templateNotes(this.app, this.folder)
 			.filter((file) => !needle || file.path.toLowerCase().includes(needle))
 			.slice(0, SUGGEST_LIMIT);
 	}
@@ -65,19 +74,25 @@ class TemplatePickModal extends FuzzySuggestModal<TFile> {
 	constructor(
 		app: App,
 		private readonly onPick: (path: string) => void,
+		private readonly folder?: string,
 	) {
 		super(app);
-		this.emptyStateText =
-			'No template notes yet. Create one in your vault first.';
+		this.emptyStateText = this.folder
+			? `No template notes in ${this.folder}.`
+			: 'No template notes yet. Create one in your vault first.';
 	}
 
 	async onOpen(): Promise<void> {
 		await super.onOpen();
-		this.setPlaceholder('Find a template note.');
+		this.setPlaceholder(
+			this.folder
+				? `Find a template note in ${this.folder}.`
+				: 'Find a template note.',
+		);
 	}
 
 	getItems(): TFile[] {
-		return templateNotes(this.app);
+		return templateNotes(this.app, this.folder);
 	}
 
 	getItemText(item: TFile): string {
@@ -93,14 +108,16 @@ class TemplatePickModal extends FuzzySuggestModal<TFile> {
 export function attachTemplateSuggest(
 	app: App,
 	inputEl: HTMLInputElement,
+	folder?: string,
 ): void {
-	new TemplateSuggest(app, inputEl);
+	new TemplateSuggest(app, inputEl, folder);
 }
 
-/** Click-to-pick modal over every template note in the vault. */
+/** Click-to-pick modal over template notes, optionally scoped to a folder. */
 export function pickTemplate(
 	app: App,
 	onPick: (path: string) => void,
+	folder?: string,
 ): void {
-	new TemplatePickModal(app, onPick).open();
+	new TemplatePickModal(app, onPick, folder).open();
 }

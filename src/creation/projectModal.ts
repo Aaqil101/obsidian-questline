@@ -167,20 +167,29 @@ export class ProjectModal extends Modal {
 		new Setting(contentEl)
 			.setName('Template')
 			.setDesc(
-				'Defaults to the goal template, then the global template, then ' +
-					'the built-in body. Pick any note to override it.',
+				this.config.templateFolder
+					? `Defaults to the goal template, then the global template, then the built-in body. Pick a note from ${this.config.templateFolder} to override it.`
+					: 'Defaults to the goal template, then the global template, then the built-in body. Pick any note to override it.',
 			)
 			.addText((text) => {
 				inputs.template = text;
 				text.setPlaceholder('Built-in project template');
 				text.setValue(templateDefault);
-				attachNoteSuggest(this.app, text.inputEl);
+				attachNoteSuggest(
+					this.app,
+					text.inputEl,
+					this.config.templateFolder,
+				);
 			})
 			.addButton((button) =>
 				button.setButtonText('Browse').onClick(() => {
-					new NotePickModal(this.app, (path) => {
-						inputs.template?.setValue(path);
-					}).open();
+					new NotePickModal(
+						this.app,
+						(path) => {
+							inputs.template?.setValue(path);
+						},
+						this.config.templateFolder,
+					).open();
 				}),
 			);
 
