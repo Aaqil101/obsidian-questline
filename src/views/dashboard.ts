@@ -16,18 +16,20 @@ import {
 import {
 	decideCompletedDates,
 	decideParkedReason,
+	ensureWorkStart,
 	logStatusChange,
 } from '../creation/statusChange';
+import type { WorkBlockValues } from '../creation/work';
+import { writeProjectWork } from '../creation/workStorage';
 import { collectJournalDates } from '../journal/collect';
 import { journalDate, type JournalDates } from '../journal/dates';
 import {
 	filterLogEntries,
 	groupLogEntries,
 	logPreviousStatusOptions,
-	logProjectOptions,
 	logProjectSummaries,
 	logStatusOptions,
-	type LogSource,
+	type LogChangeType,
 	type StatusLogEntry,
 } from '../logs/parse';
 import {
@@ -283,6 +285,19 @@ function lifecycleDateText(value: string): string {
 	return (link?.[1] ?? value).trim();
 }
 
+/** `Work 2026-06-08 to 2026-06-09 (2 days)` or the start alone. */
+function workPeriodText(work: WorkBlockValues): string | null {
+	const start = work.startDate ? lifecycleDateText(work.startDate) : null;
+	const end = work.endDate ? lifecycleDateText(work.endDate) : null;
+	if (!start) return end ? `Work ended ${end}` : null;
+	if (!end) return `Work started ${start}`;
+
+	const days = work.days ?? 1;
+	const label = days === 1 ? 'day' : 'days';
+
+	return `Work ${start} to ${end} (${days} ${label})`;
+}
+
 /** `Waiting 12 days` / `On hold today`. */
 function parkedAgeText(parked: ParkedInfo): string {
 	const label = parked.kind === 'waiting' ? 'Waiting' : 'On hold';
@@ -325,7 +340,8 @@ export class QuestlineDashboardView extends ItemView {
 	private logSearch = '';
 	private logStatus = '';
 	private logPrevious = '';
-	private logSource: '' | LogSource = '';
+	private logReason: 'any' | 'yes' | 'no' = 'any';
+	private logChange: '' | LogChangeType = '';
 	private logProject = '';
 	private logRange: LogDateRange = 'all';
 	private logFrom = '';
@@ -346,6 +362,10 @@ export class QuestlineDashboardView extends ItemView {
 	private boardDrag: BoardCardState | null = null;
 	private boardWritePending = false;
 	private boardDragEndedAt = 0;
+	private goalBoardToolbar: HTMLElement | null = null;
+	private projectBoardToolbar: HTMLElement | null = null;
+	private readonly collapsedGoalLanes = new Set<string>();
+	private readonly collapsedProjectLanes = new Set<string>();
 	private boardMenu: {
 		menu: HTMLElement;
 		trigger: HTMLElement;
@@ -405,7 +425,8 @@ export class QuestlineDashboardView extends ItemView {
 				this.logSearch = '';
 				this.logStatus = '';
 				this.logPrevious = '';
-				this.logSource = '';
+				this.logReason = 'any';
+				this.logChange = '';
 				this.logLimit = 500;
 				this.render();
 			},
@@ -618,14 +639,19 @@ export class QuestlineDashboardView extends ItemView {
 		}
 		category.value = this.goalList.category;
 
-		const archived = controls.createEl('label', {
-			cls: 'questline-goals-archived',
+		const archived = controls.createEl('select', {
+			cls: 'questline-projects-select',
+			attr: { 'aria-label': 'Archived goals' },
 		});
-		const archivedInput = archived.createEl('input', {
-			attr: { type: 'checkbox' },
+		archived.createEl('option', {
+			value: '',
+			text: 'Hide archived',
 		});
-		archivedInput.checked = this.goalList.showArchived;
-		archived.createSpan({ text: 'Show archived' });
+		archived.createEl('option', {
+			value: 'show',
+			text: 'Show archived',
+		});
+		archived.value = this.goalList.showArchived ? 'show' : '';
 
 		let sort: HTMLSelectElement | null = null;
 		let direction: HTMLButtonElement | null = null;
@@ -661,6 +687,12 @@ export class QuestlineDashboardView extends ItemView {
 			text: 'Clear',
 			attr: { type: 'button' },
 		});
+		this.goalBoardToolbar =
+			config.goalsStyle === 'board'
+				? controls.createDiv({
+						cls: 'questline-board-toolbar questline-board-toolbar--inline',
+					})
+				: null;
 
 		const body = containerEl.createDiv({
 			cls: 'questline-goals-body',
@@ -677,8 +709,8 @@ export class QuestlineDashboardView extends ItemView {
 			this.goalList.category = category.value;
 			refresh();
 		});
-		archivedInput.addEventListener('change', () => {
-			this.goalList.showArchived = archivedInput.checked;
+		archived.addEventListener('change', () => {
+			this.goalList.showArchived = archived.value === 'show';
 			refresh();
 		});
 		if (sort) {
@@ -711,7 +743,7 @@ export class QuestlineDashboardView extends ItemView {
 			this.goalList.direction = DEFAULT_GOAL_DIRECTION;
 			search.value = '';
 			category.value = '';
-			archivedInput.checked = false;
+			archived.value = '';
 			if (sort) sort.value = DEFAULT_GOAL_SORT;
 			if (direction) {
 				direction.setText('↑');
@@ -729,6 +761,7 @@ export class QuestlineDashboardView extends ItemView {
 		config: QuestlineConfig,
 	): void {
 		containerEl.empty();
+		this.goalBoardToolbar?.empty();
 
 		const filtered = filterGoals(goals, this.goalList);
 		const visible = sortGoals(
@@ -1020,6 +1053,12 @@ export class QuestlineDashboardView extends ItemView {
 			text: 'Clear',
 			attr: { type: 'button' },
 		});
+		this.projectBoardToolbar =
+			config.projectsStyle === 'board'
+				? controls.createDiv({
+						cls: 'questline-board-toolbar questline-board-toolbar--inline',
+					})
+				: null;
 
 		const body = containerEl.createDiv({
 			cls: 'questline-projects-body',
@@ -1102,13 +1141,6 @@ export class QuestlineDashboardView extends ItemView {
 			text: 'Project status history, grouped by day.',
 		});
 
-		const actions = header.createDiv({
-			cls: 'questline-dashboard-actions',
-		});
-		this.addActionButton(actions, 'Search projects', 'search', () => {
-			this.openProjectSearch();
-		});
-
 		let entries: readonly StatusLogEntry[] = [];
 
 		const nav = containerEl.createDiv({
@@ -1127,14 +1159,12 @@ export class QuestlineDashboardView extends ItemView {
 				attr: { type: 'button', role: 'tab' },
 			});
 			button.addEventListener('click', () => {
-				this.logPage = page.id;
-				if (page.id === 'home') {
-					this.logProject = '';
-				} else if (!this.logProject) {
-					this.logProject =
-						logProjectSummaries(entries)[0]?.projectPath ?? '';
+				if (page.id === 'entries') {
+					this.openProjectSearch();
+					return;
 				}
-				project.value = this.logProject;
+				this.logPage = 'home';
+				this.logProject = '';
 				paint();
 			});
 			tabButtons.set(page.id, button);
@@ -1145,25 +1175,30 @@ export class QuestlineDashboardView extends ItemView {
 				this.logSearch ||
 					this.logStatus ||
 					this.logPrevious ||
-					this.logSource ||
+					this.logReason !== 'any' ||
+					this.logChange ||
 					this.logRange !== 'all' ||
 					this.logFrom ||
 					this.logTo,
 			);
 
-		const controls = containerEl.createDiv({
-			cls: 'questline-projects-controls questline-logs-controls',
+		const filters = containerEl.createDiv({
+			cls: 'questline-logs-filters',
 		});
-		const search = controls.createEl('input', {
-			cls: 'questline-projects-search',
-			attr: { type: 'search', placeholder: 'Search this project' },
+		const searchRow = filters.createDiv({
+			cls: 'questline-logs-search-row',
+		});
+		const search = searchRow.createEl('input', {
+			cls: 'questline-projects-search questline-logs-search',
+			attr: {
+				type: 'search',
+				placeholder: 'Search reasons',
+			},
 		});
 		search.value = this.logSearch;
-		const project = controls.createEl('select', {
-			cls: 'questline-projects-select questline-logs-project',
-			attr: { 'aria-label': 'Choose project' },
+		const controls = filters.createDiv({
+			cls: 'questline-projects-controls questline-logs-controls',
 		});
-		project.value = this.logProject;
 		const range = controls.createEl('select', {
 			cls: 'questline-projects-select questline-logs-range',
 			attr: { 'aria-label': 'Filter by date range' },
@@ -1207,20 +1242,52 @@ export class QuestlineDashboardView extends ItemView {
 			cls: 'questline-projects-select questline-logs-previous',
 			attr: { 'aria-label': 'Filter by previous status' },
 		});
-		const source = controls.createEl('select', {
-			cls: 'questline-projects-select questline-logs-source',
-			attr: { 'aria-label': 'Filter by log source' },
+		const change = controls.createEl('select', {
+			cls: 'questline-projects-select questline-logs-change',
+			attr: { 'aria-label': 'Filter by change type' },
 		});
-		source.createEl('option', { value: '', text: 'All sources' });
-		source.createEl('option', { value: 'note', text: 'Note block' });
-		source.createEl('option', { value: 'file', text: 'Separate file' });
-		source.value = this.logSource;
+		const changeOptions: readonly [LogChangeType, string][] = [
+			['started', 'Started'],
+			['completed', 'Completed'],
+			['reopened', 'Reopened'],
+			['parked', 'Parked'],
+			['resumed', 'Resumed'],
+		];
+		change.createEl('option', { value: '', text: 'Any change' });
+		for (const [value, label] of changeOptions) {
+			change.createEl('option', { value, text: label });
+		}
+		change.value = this.logChange;
+		const reason = controls.createEl('select', {
+			cls: 'questline-projects-select questline-logs-reason',
+			attr: { 'aria-label': 'Filter by reason' },
+		});
+		reason.createEl('option', { value: 'any', text: 'Any reason' });
+		reason.createEl('option', { value: 'yes', text: 'With reason' });
+		reason.createEl('option', { value: 'no', text: 'Without reason' });
+		reason.value = this.logReason;
 		const clear = controls.createEl('button', {
 			cls: 'questline-projects-button',
 			text: 'Clear filters',
 			attr: { type: 'button' },
 		});
 		clear.toggleClass('is-hidden', !filtersActive());
+		const searchProjects = controls.createEl('button', {
+			cls: 'questline-projects-button',
+			text: 'Search projects',
+			attr: { type: 'button' },
+		});
+		searchProjects.addEventListener('click', () => {
+			this.openProjectSearch();
+		});
+		const allProjects = controls.createEl('button', {
+			cls: 'questline-projects-button',
+			text: 'All projects',
+			attr: { type: 'button' },
+		});
+		allProjects.addEventListener('click', () => {
+			showHome();
+		});
 
 		const toggleCustomDates = (): void => {
 			const custom = range.value === 'custom';
@@ -1242,7 +1309,7 @@ export class QuestlineDashboardView extends ItemView {
 				button.toggleClass('is-active', active);
 				button.setAttr('aria-selected', active ? 'true' : 'false');
 			}
-			controls.toggleClass('is-hidden', page !== 'entries');
+			filters.toggleClass('is-hidden', page !== 'entries');
 		};
 
 		const showHome = (): void => {
@@ -1254,7 +1321,8 @@ export class QuestlineDashboardView extends ItemView {
 			this.logSearch = '';
 			this.logStatus = '';
 			this.logPrevious = '';
-			this.logSource = '';
+			this.logReason = 'any';
+			this.logChange = '';
 			this.logRange = 'all';
 			this.logFrom = '';
 			this.logTo = '';
@@ -1262,7 +1330,8 @@ export class QuestlineDashboardView extends ItemView {
 			search.value = '';
 			status.value = '';
 			previous.value = '';
-			source.value = '';
+			reason.value = 'any';
+			change.value = '';
 			range.value = 'all';
 			from.value = '';
 			to.value = '';
@@ -1271,11 +1340,6 @@ export class QuestlineDashboardView extends ItemView {
 		};
 
 		const paint = (): void => {
-			if (this.logPage === 'entries' && !this.logProject) {
-				this.logProject =
-					logProjectSummaries(entries)[0]?.projectPath ?? '';
-				project.value = this.logProject;
-			}
 			clear.toggleClass('is-hidden', !filtersActive());
 			setPage(this.logPage);
 			if (this.logPage === 'home') {
@@ -1288,7 +1352,6 @@ export class QuestlineDashboardView extends ItemView {
 				entries,
 				config,
 				openProject,
-				showHome,
 				resetFilters,
 			);
 		};
@@ -1299,13 +1362,14 @@ export class QuestlineDashboardView extends ItemView {
 			this.logSearch = '';
 			this.logStatus = '';
 			this.logPrevious = '';
-			this.logSource = '';
+			this.logReason = 'any';
+			this.logChange = '';
 			this.logLimit = 500;
 			search.value = '';
 			status.value = '';
 			previous.value = '';
-			source.value = '';
-			project.value = path;
+			reason.value = 'any';
+			change.value = '';
 			paint();
 		};
 
@@ -1313,9 +1377,6 @@ export class QuestlineDashboardView extends ItemView {
 			this.logSearch = search.value;
 			this.logLimit = 500;
 			paint();
-		});
-		project.addEventListener('change', () => {
-			if (project.value) openProject(project.value);
 		});
 		range.addEventListener('change', () => {
 			this.logRange = range.value as LogDateRange;
@@ -1343,8 +1404,13 @@ export class QuestlineDashboardView extends ItemView {
 			this.logLimit = 500;
 			paint();
 		});
-		source.addEventListener('change', () => {
-			this.logSource = source.value as '' | LogSource;
+		change.addEventListener('change', () => {
+			this.logChange = change.value as '' | LogChangeType;
+			this.logLimit = 500;
+			paint();
+		});
+		reason.addEventListener('change', () => {
+			this.logReason = reason.value as 'any' | 'yes' | 'no';
 			this.logLimit = 500;
 			paint();
 		});
@@ -1370,26 +1436,12 @@ export class QuestlineDashboardView extends ItemView {
 						)}`,
 			);
 
-			const projects = logProjectOptions(entries);
-			const counts = new Map(
-				summaries.map((item) => [
-					item.projectPath,
-					item.entryCount,
-				]),
-			);
-			for (const option of projects) {
-				project.createEl('option', {
-					value: option.value,
-					text: `${option.label} (${counts.get(option.value) ?? 0})`,
-				});
-			}
 			if (
-				!this.logProject ||
-				!projects.some((option) => option.value === this.logProject)
+				this.logProject &&
+				!this.plugin.getIndex().projectByPath.has(this.logProject)
 			) {
-				this.logProject = summaries[0]?.projectPath ?? '';
+				this.logProject = '';
 			}
-			project.value = this.logProject;
 
 			const options = logStatusOptions(
 				entries,
@@ -1597,22 +1649,20 @@ export class QuestlineDashboardView extends ItemView {
 		entries: readonly StatusLogEntry[],
 		config: QuestlineConfig,
 		openProject: (path: string) => void,
-		showHome: () => void,
 		resetFilters: () => void,
 	): void {
 		body.empty();
 		if (!this.logProject) {
 			this.renderLogsEmpty(
 				body,
-				'Choose a project on Home to see its status entries.',
-				'Go to Home',
-				showHome,
+				'Choose a project to see its status entries.',
+				'Search projects',
+				() => this.openProjectSearch(),
 			);
 			return;
 		}
 
 		const projectEntries = filterLogEntries(entries, {
-			search: '',
 			status: '',
 			project: this.logProject,
 		});
@@ -1621,8 +1671,8 @@ export class QuestlineDashboardView extends ItemView {
 			this.renderLogsEmpty(
 				body,
 				'No entries for this project yet.',
-				'Back to Home',
-				showHome,
+				'Search projects',
+				() => this.openProjectSearch(),
 			);
 			return;
 		}
@@ -1633,14 +1683,22 @@ export class QuestlineDashboardView extends ItemView {
 			this.logFrom,
 			this.logTo,
 		);
+		const statuses = {
+			started: config.startedStatus,
+			completed: config.completedStatus,
+			waiting: config.waitingStatus,
+			onHold: config.onHoldStatus,
+		};
 		const filtered = filterLogEntries(projectEntries, {
-			search: this.logSearch,
 			status: this.logStatus,
 			previous: this.logPrevious,
-			source: this.logSource || undefined,
+			reason:
+				this.logReason === 'any' ? undefined : this.logReason,
+			reasonSearch: this.logSearch || undefined,
+			change: this.logChange || undefined,
 			from: bounds.from,
 			to: bounds.to,
-		});
+		}, statuses);
 
 		const hero = body.createDiv({ cls: 'questline-logs-project-hero' });
 		const text = hero.createDiv({
@@ -1682,16 +1740,6 @@ export class QuestlineDashboardView extends ItemView {
 			latestDate,
 		);
 
-		const actions = hero.createDiv({
-			cls: 'questline-logs-project-actions',
-		});
-		this.addActionButton(
-			actions,
-			'All projects',
-			'arrow-left',
-			showHome,
-		);
-
 		if (filtered.length === 0) {
 			this.renderLogsEmpty(
 				body,
@@ -1729,7 +1777,6 @@ export class QuestlineDashboardView extends ItemView {
 					entries,
 					config,
 					openProject,
-					showHome,
 					resetFilters,
 				);
 			});
@@ -2021,6 +2068,7 @@ export class QuestlineDashboardView extends ItemView {
 		config: QuestlineConfig,
 	): void {
 		containerEl.empty();
+		this.projectBoardToolbar?.empty();
 
 		const filtered = filterGoalProjects(projects, this.projectList);
 		const visible = sortGoalProjects(
@@ -2196,6 +2244,14 @@ export class QuestlineDashboardView extends ItemView {
 			laneClass: (column) => categoryClass(column.value),
 			emptyText: 'No goals',
 			direction: config.boardDirection,
+			isLaneCollapsed: (column) =>
+				this.collapsedGoalLanes.has(column.value ?? ''),
+			onToggleLane: (column, collapsed) => {
+				const key = column.value ?? '';
+				if (collapsed) this.collapsedGoalLanes.add(key);
+				else this.collapsedGoalLanes.delete(key);
+			},
+			toolbarEl: this.goalBoardToolbar ?? undefined,
 			renderCard: (cards, goal) => {
 				this.renderGoalBoardCard(cards, goal, config);
 			},
@@ -3546,22 +3602,24 @@ export class QuestlineDashboardView extends ItemView {
 		}
 
 		const actions = card.createDiv({ cls: 'questline-parked-actions' });
-		const resume = actions.createEl('button', {
-			cls: 'questline-parked-resume',
-			text: 'Resume',
-			attr: { type: 'button' },
-		});
-		resume.addEventListener('click', (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			void setProjectStatus(
-				this.plugin,
-				project.path,
-				project.name,
-				project.status,
-				config.startedStatus,
-			);
-		});
+		if (parked.kind === 'on_hold') {
+			const resume = actions.createEl('button', {
+				cls: 'questline-parked-resume',
+				text: 'Resume',
+				attr: { type: 'button' },
+			});
+			resume.addEventListener('click', (event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				void setProjectStatus(
+					this.plugin,
+					project.path,
+					project.name,
+					project.status,
+					config.startedStatus,
+				);
+			});
+		}
 		renderProjectActions(
 			actions,
 			project,
@@ -3591,6 +3649,14 @@ export class QuestlineDashboardView extends ItemView {
 			laneClass: (column) => statusClass(column.value),
 			emptyText: 'No projects',
 			direction: config.boardDirection,
+			isLaneCollapsed: (column) =>
+				this.collapsedProjectLanes.has(column.value ?? ''),
+			onToggleLane: (column, collapsed) => {
+				const key = column.value ?? '';
+				if (collapsed) this.collapsedProjectLanes.add(key);
+				else this.collapsedProjectLanes.delete(key);
+			},
+			toolbarEl: this.projectBoardToolbar ?? undefined,
 			renderCard: (cards, project) => {
 				this.renderProjectCard(
 					cards,
@@ -3748,6 +3814,10 @@ export class QuestlineDashboardView extends ItemView {
 				'clock',
 				`${formatTrackedHours(project.hours, config.trackedTimeFormat)} tracked`,
 			);
+		}
+		if (project.work) {
+			const period = workPeriodText(project.work);
+			if (period) addMetaItem(meta, 'calendar-clock', period);
 		}
 		if (project.completed && fullMeta) {
 			addMetaItem(
@@ -4298,6 +4368,7 @@ export class QuestlineDashboardView extends ItemView {
 					nextStatus,
 					started,
 					now,
+					drag.path,
 				);
 				if (completed === null) return;
 
@@ -4322,6 +4393,34 @@ export class QuestlineDashboardView extends ItemView {
 					}
 				},
 			);
+
+			if (kind === 'project') {
+				await ensureWorkStart(
+					this.plugin.app,
+					file,
+					drag.lane,
+					nextStatus,
+					config,
+					this.journal,
+					now,
+				);
+			}
+
+			if (kind === 'project' && dates.work) {
+				try {
+					await writeProjectWork(
+						this.plugin.app,
+						drag.path,
+						config,
+						dates.work,
+						this.journal,
+					);
+				} catch {
+					new Notice(
+						'Moved the project, but could not write its work period.',
+					);
+				}
+			}
 
 			if (kind === 'project') {
 				try {

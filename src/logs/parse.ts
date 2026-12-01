@@ -4,6 +4,22 @@ import { isoDate } from '../journal/dates';
 
 export type LogSource = 'note' | 'file';
 
+/** A meaningful transition, derived from the previous and new status. */
+export type LogChangeType =
+	| 'started'
+	| 'completed'
+	| 'reopened'
+	| 'parked'
+	| 'resumed';
+
+/** The configured status names that define each change type. */
+export interface LogStatusNames {
+	started: string;
+	completed: string;
+	waiting: string;
+	onHold: string;
+}
+
 export interface StatusLogEntry {
 	/** The stored `at` value, including a journal link when present. */
 	at: string;
@@ -18,12 +34,9 @@ export interface StatusLogEntry {
 	reason: string | null;
 	projectPath: string;
 	projectName: string;
-	/** Where the entry was read from. */
-	source: LogSource;
 }
 
 export interface LogFilter {
-	search: string;
 	/** New status to keep, or an empty string for all statuses. */
 	status: string;
 	/** Previous status to keep, or an empty string for all. */
@@ -34,8 +47,12 @@ export interface LogFilter {
 	from?: string;
 	/** Inclusive `YYYY-MM-DD` upper bound. */
 	to?: string;
-	/** Keep only this source, or undefined for both. */
-	source?: LogSource;
+	/** Keep entries with or without a reason. */
+	reason?: 'any' | 'yes' | 'no';
+	/** Fuzzy text to match against the reason. */
+	reasonSearch?: string;
+	/** Keep only this kind of transition. */
+	change?: LogChangeType;
 }
 
 export interface LogDayGroup {
@@ -101,7 +118,6 @@ function entryFromLine(
 	line: string,
 	projectPath: string,
 	projectName: string,
-	source: LogSource,
 ): StatusLogEntry | null {
 	const at = readStatusField(line, 'at');
 	const status = readStatusField(line, 'status');
@@ -119,7 +135,6 @@ function entryFromLine(
 		reason: readStatusField(line, 'reason') || null,
 		projectPath,
 		projectName,
-		source,
 	};
 }
 
@@ -182,7 +197,6 @@ export function parseStatusLog(
 			line,
 			projectPath,
 			projectName,
-			source,
 		);
 		if (entry) entries.push(entry);
 	}
@@ -190,12 +204,63 @@ export function parseStatusLog(
 	return entries.sort(compareEntries);
 }
 
-/** Filter by project, statuses, source, date bounds, and text. */
+function sameStatusText(left: string, right: string): boolean {
+	return left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+/** Classify a transition using the configured status names. */
+export function logChangeType(
+	entry: Pick<StatusLogEntry, 'previous' | 'status'>,
+	statuses: LogStatusNames,
+): LogChangeType | null {
+	const previous = entry.previous ?? '';
+	const completed = sameStatusText(entry.status, statuses.completed);
+	const wasCompleted = sameStatusText(previous, statuses.completed);
+	const parked =
+		sameStatusText(entry.status, statuses.waiting) ||
+		sameStatusText(entry.status, statuses.onHold);
+	const wasParked =
+		sameStatusText(previous, statuses.waiting) ||
+		sameStatusText(previous, statuses.onHold);
+
+	if (wasCompleted && !completed) return 'reopened';
+	if (completed) return 'completed';
+	if (wasParked && sameStatusText(entry.status, statuses.started)) {
+		return 'resumed';
+	}
+	if (parked && !wasParked) return 'parked';
+	if (
+		sameStatusText(entry.status, statuses.started) &&
+		!sameStatusText(previous, statuses.started)
+	) {
+		return 'started';
+	}
+
+	return null;
+}
+
+/** Case-insensitive subsequence match, so `bgr` finds `Budget review`. */
+function fuzzyReasonMatch(query: string, reason: string): boolean {
+	const needle = query.trim().toLowerCase().replace(/\s+/g, '');
+	if (!needle) return true;
+
+	const haystack = reason.toLowerCase();
+	let at = 0;
+	for (const char of needle) {
+		at = haystack.indexOf(char, at);
+		if (at < 0) return false;
+		at += 1;
+	}
+
+	return true;
+}
+
+/** Filter by project, statuses, reason, change type, and date bounds. */
 export function filterLogEntries(
 	entries: readonly StatusLogEntry[],
 	filter: LogFilter,
+	statuses?: LogStatusNames,
 ): StatusLogEntry[] {
-	const search = filter.search.trim().toLowerCase();
 	const status = filter.status.trim().toLowerCase();
 	const previous = filter.previous?.trim().toLowerCase() ?? '';
 	const project = filter.project?.trim().toLowerCase() ?? '';
@@ -213,13 +278,25 @@ export function filterLogEntries(
 		) {
 			return false;
 		}
-		if (filter.source && entry.source !== filter.source) return false;
 		if (from && (!entry.dateKey || entry.dateKey < from)) return false;
 		if (to && (!entry.dateKey || entry.dateKey > to)) return false;
-		if (!search) return true;
+		if (filter.reason === 'yes' && !entry.reason) return false;
+		if (filter.reason === 'no' && entry.reason) return false;
+		if (
+			filter.reasonSearch &&
+			!fuzzyReasonMatch(filter.reasonSearch, entry.reason ?? '')
+		) {
+			return false;
+		}
+		if (
+			filter.change &&
+			statuses &&
+			logChangeType(entry, statuses) !== filter.change
+		) {
+			return false;
+		}
 
-		return [entry.projectName, entry.previous ?? '', entry.status, entry.reason ?? '']
-			.some((value) => value.toLowerCase().includes(search));
+		return true;
 	});
 }
 
@@ -312,27 +389,6 @@ export function logProjectSummaries(
 	});
 }
 
-export interface LogProjectOption {
-	value: string;
-	label: string;
-}
-
-/** Projects seen in the log, sorted by display name. */
-export function logProjectOptions(
-	entries: readonly StatusLogEntry[],
-): LogProjectOption[] {
-	const seen = new Map<string, string>();
-	for (const entry of entries) {
-		if (!seen.has(entry.projectPath)) {
-			seen.set(entry.projectPath, entry.projectName);
-		}
-	}
-
-	return [...seen.entries()]
-		.map(([value, label]) => ({ value, label }))
-		.sort((left, right) => left.label.localeCompare(right.label));
-}
-
 function orderStatuses(
 	seen: Map<string, string>,
 	configured: readonly string[],
@@ -389,7 +445,7 @@ export function logPreviousStatusOptions(
 
 /** A sibling log path mapped back to its project note. */
 export function projectPathFromLogPath(path: string): string {
-	return path.replace(/\\/g, '/').replace(/\.status-log\.md$/i, '.md');
+	return path.replace(/\\/g, '/').replace(/\.(?:data|status-log)\.md$/i, '.md');
 }
 
 /** A `project` frontmatter link mapped to a note path. */

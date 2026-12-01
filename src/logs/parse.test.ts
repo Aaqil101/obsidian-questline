@@ -2,19 +2,26 @@ import { describe, expect, it } from 'vitest';
 import {
 	filterLogEntries,
 	groupLogEntries,
+	logChangeType,
 	logPreviousStatusOptions,
-	logProjectOptions,
 	logProjectSummaries,
 	logStatusOptions,
 	parseStatusLog,
 	projectPathFromLogLink,
 	projectPathFromLogPath,
 	readStatusField,
+	type LogStatusNames,
 } from './parse';
 
 const NOW = new Date(2026, 10, 28, 12);
 const PROJECT = 'projects/Testing.md';
 const NAME = 'Testing';
+const STATUSES: LogStatusNames = {
+	started: 'In Progress',
+	completed: 'Completed',
+	waiting: 'Waiting',
+	onHold: 'On Hold',
+};
 
 const HIDDEN = [
 	'---',
@@ -57,7 +64,6 @@ describe('parseStatusLog', () => {
 			reason: 'Test Test',
 			projectPath: PROJECT,
 			projectName: NAME,
-			source: 'note',
 		});
 		expect(entries[1]).toMatchObject({
 			previous: null,
@@ -98,7 +104,6 @@ describe('parseStatusLog', () => {
 			previous: 'Todo',
 			status: 'Waiting',
 			reason: 'Client',
-			source: 'file',
 		});
 	});
 
@@ -117,69 +122,135 @@ describe('parseStatusLog', () => {
 	});
 });
 
+describe('logChangeType', () => {
+	function entry(previous: string | null, status: string) {
+		const lines = ['%% questline:status'];
+		const fields = ['[at:: 2026-11-28 09:00:00]'];
+		if (previous) fields.push(`[prev:: ${previous}]`);
+		fields.push(`[status:: ${status}]`);
+		lines.push(`- ${fields.join(' ')}`, '%%');
+		const parsed = parseStatusLog(lines.join('\n'), PROJECT, NAME);
+		const first = parsed[0];
+		if (!first) throw new Error('Missing entry');
+
+		return first;
+	}
+
+	it('classifies lifecycle and parked moves', () => {
+		expect(logChangeType(entry(null, 'In Progress'), STATUSES)).toBe(
+			'started',
+		);
+		expect(
+			logChangeType(entry('In Progress', 'Completed'), STATUSES),
+		).toBe('completed');
+		expect(
+			logChangeType(entry('Completed', 'In Progress'), STATUSES),
+		).toBe('reopened');
+		expect(
+			logChangeType(entry('In Progress', 'Waiting'), STATUSES),
+		).toBe('parked');
+		expect(logChangeType(entry(null, 'On Hold'), STATUSES)).toBe('parked');
+		expect(
+			logChangeType(entry('Waiting', 'In Progress'), STATUSES),
+		).toBe('resumed');
+	});
+
+	it('returns null for other moves', () => {
+		expect(
+			logChangeType(entry('In Progress', 'Todo'), STATUSES),
+		).toBeNull();
+	});
+});
+
 describe('filterLogEntries', () => {
 	const entries = parseStatusLog(HIDDEN, PROJECT, NAME);
 
-	it('searches project, status, and reason text', () => {
-		expect(
-			filterLogEntries(entries, { search: 'test test', status: '' }),
-		).toHaveLength(1);
-		expect(
-			filterLogEntries(entries, { search: 'testing', status: '' }),
-		).toHaveLength(2);
-	});
-
 	it('filters by the new status', () => {
 		expect(
-			filterLogEntries(entries, { search: '', status: 'On Hold' }),
+			filterLogEntries(entries, { status: 'On Hold' }),
 		).toHaveLength(1);
 		expect(
-			filterLogEntries(entries, { search: '', status: 'Waiting' }),
+			filterLogEntries(entries, { status: 'Waiting' }),
 		).toHaveLength(1);
 	});
 
 	it('filters by the previous status', () => {
 		expect(
 			filterLogEntries(entries, {
-				search: '',
 				status: '',
 				previous: 'Waiting',
 			}),
 		).toHaveLength(1);
 		expect(
 			filterLogEntries(entries, {
-				search: '',
 				status: '',
 				previous: 'Todo',
 			}),
 		).toHaveLength(0);
 	});
 
-	it('filters by source and date bounds', () => {
-		const fileEntry = parseStatusLog(
-			'# Status log\n- [at:: 2026-11-28 07:00:00] [prev:: Todo] [status:: Waiting]\n',
-			PROJECT,
-			NAME,
-			'file',
-		);
-		const many = [...entries, ...fileEntry];
-
+	it('filters by reason presence', () => {
 		expect(
-			filterLogEntries(many, { search: '', status: '', source: 'file' }),
+			filterLogEntries(entries, {
+				status: '',
+				reason: 'yes',
+			}),
 		).toHaveLength(1);
 		expect(
-			filterLogEntries(many, { search: '', status: '', source: 'note' }),
-		).toHaveLength(2);
+			filterLogEntries(entries, {
+				status: '',
+				reason: 'no',
+			}),
+		).toHaveLength(1);
 		expect(
-			filterLogEntries(many, {
-				search: '',
+			filterLogEntries(entries, {
+				status: '',
+				reason: 'any',
+			}),
+		).toHaveLength(2);
+	});
+
+	it('fuzzy searches reasons', () => {
+		expect(
+			filterLogEntries(entries, {
+				status: '',
+				reasonSearch: 'tst',
+			}),
+		).toHaveLength(1);
+		expect(
+			filterLogEntries(entries, {
+				status: '',
+				reasonSearch: 'zzz',
+			}),
+		).toHaveLength(0);
+	});
+
+	it('filters by change type', () => {
+		expect(
+			filterLogEntries(
+				entries,
+				{ status: '', change: 'parked' },
+				STATUSES,
+			),
+		).toHaveLength(1);
+		expect(
+			filterLogEntries(
+				entries,
+				{ status: '', change: 'completed' },
+				STATUSES,
+			),
+		).toHaveLength(0);
+	});
+
+	it('filters by date bounds', () => {
+		expect(
+			filterLogEntries(entries, {
 				status: '',
 				from: '2026-11-28',
 			}),
-		).toHaveLength(2);
+		).toHaveLength(1);
 		expect(
-			filterLogEntries(many, {
-				search: '',
+			filterLogEntries(entries, {
 				status: '',
 				to: '2026-11-27',
 			}),
@@ -189,14 +260,12 @@ describe('filterLogEntries', () => {
 	it('filters by project path', () => {
 		expect(
 			filterLogEntries(entries, {
-				search: '',
 				status: '',
 				project: PROJECT,
 			}),
 		).toHaveLength(2);
 		expect(
 			filterLogEntries(entries, {
-				search: '',
 				status: '',
 				project: 'projects/Other.md',
 			}),
@@ -205,7 +274,7 @@ describe('filterLogEntries', () => {
 
 	it('returns everything with an empty filter', () => {
 		expect(
-			filterLogEntries(entries, { search: '', status: '' }),
+			filterLogEntries(entries, { status: '' }),
 		).toHaveLength(2);
 	});
 });
@@ -248,20 +317,6 @@ describe('logProjectSummaries', () => {
 		expect(summaries.map((summary) => summary.projectName)).toEqual([
 			'Newer',
 			'Older',
-		]);
-	});
-});
-
-describe('logProjectOptions', () => {
-	it('lists projects seen in the log, sorted by name', () => {
-		const entries = [
-			...parseStatusLog(HIDDEN, PROJECT, NAME),
-			...parseStatusLog(HIDDEN, 'projects/Other.md', 'Other'),
-		];
-
-		expect(logProjectOptions(entries)).toEqual([
-			{ value: 'projects/Other.md', label: 'Other' },
-			{ value: PROJECT, label: NAME },
 		]);
 	});
 });
@@ -344,6 +399,9 @@ describe('logPreviousStatusOptions', () => {
 
 describe('project paths', () => {
 	it('maps a sibling path back to its project note', () => {
+		expect(projectPathFromLogPath('projects/Testing.data.md')).toBe(
+			'projects/Testing.md',
+		);
 		expect(projectPathFromLogPath('projects/Testing.status-log.md')).toBe(
 			'projects/Testing.md',
 		);

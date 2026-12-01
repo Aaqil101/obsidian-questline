@@ -233,6 +233,7 @@ export async function setProjectStatus(
 		status,
 		started,
 		now,
+		path,
 	);
 	if (dates === null) return;
 

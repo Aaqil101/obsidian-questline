@@ -19,6 +19,12 @@ export interface BoardRenderOptions<T> {
 	emptyText?: string;
 	/** Whether lanes stack vertically or sit side by side. */
 	direction?: BoardDirection;
+	/** True when this lane starts collapsed. */
+	isLaneCollapsed?: (column: BoardColumn<T>) => boolean;
+	/** Remember a lane's collapsed state between renders. */
+	onToggleLane?: (column: BoardColumn<T>, collapsed: boolean) => void;
+	/** External container for the collapse-all button, such as the filter row. */
+	toolbarEl?: HTMLElement;
 }
 
 export type BoardKind = 'goal' | 'project';
@@ -180,8 +186,58 @@ export function renderBoard<T>(
 	options: BoardRenderOptions<T>,
 ): void {
 	const direction = options.direction ?? 'vertical';
+	const toolbar =
+		options.toolbarEl ??
+		containerEl.createDiv({
+			cls: 'questline-board-toolbar',
+		});
+	toolbar.empty();
+	const toggleAll = toolbar.createEl('button', {
+		cls: 'questline-projects-button',
+		text: 'Collapse all',
+		attr: { type: 'button' },
+	});
 	const board = containerEl.createDiv({
 		cls: `questline-board questline-board--${direction}`,
+	});
+
+	const allLanesCollapsed = (): boolean => {
+		const lanes = Array.from(
+			board.querySelectorAll<HTMLElement>('.questline-board-lane'),
+		);
+
+		return (
+			lanes.length > 0 &&
+			lanes.every((lane) => lane.hasClass('is-collapsed'))
+		);
+	};
+	const refreshToggleAll = (): void => {
+		toggleAll.setText(
+			allLanesCollapsed() ? 'Expand all' : 'Collapse all',
+		);
+	};
+
+	toggleAll.addEventListener('click', (event) => {
+		event.preventDefault();
+		const next = !allLanesCollapsed();
+		const lanes = Array.from(
+			board.querySelectorAll<HTMLElement>('.questline-board-lane'),
+		);
+		columns.forEach((column, index) => {
+			const lane = lanes[index];
+			if (!lane) return;
+			lane.toggleClass('is-collapsed', next);
+			const header = lane.querySelector<HTMLElement>(
+				'.questline-board-lane-header',
+			);
+			header?.setAttr('aria-expanded', next ? 'false' : 'true');
+			header?.setAttr(
+				'aria-label',
+				`${next ? 'Expand' : 'Collapse'} ${column.label}`,
+			);
+			options.onToggleLane?.(column, next);
+		});
+		refreshToggleAll();
 	});
 
 	for (const column of columns) {
@@ -191,9 +247,17 @@ export function renderBoard<T>(
 			attr: { 'data-lane': column.value ?? '' },
 		});
 		if (column.value === null) lane.setAttr('data-lane-none', 'true');
+		const collapsed = options.isLaneCollapsed?.(column) ?? false;
+		if (collapsed) lane.addClass('is-collapsed');
 
 		const header = lane.createDiv({
 			cls: 'questline-board-lane-header',
+			attr: {
+				role: 'button',
+				tabindex: '0',
+				'aria-label': `${collapsed ? 'Expand' : 'Collapse'} ${column.label}`,
+				'aria-expanded': collapsed ? 'false' : 'true',
+			},
 		});
 		header.createSpan({
 			cls: 'questline-board-lane-title',
@@ -202,6 +266,46 @@ export function renderBoard<T>(
 		header.createSpan({
 			cls: 'questline-board-count',
 			text: String(column.items.length),
+		});
+
+		const setCollapsed = (next: boolean): void => {
+			lane.toggleClass('is-collapsed', next);
+			header.setAttr('aria-expanded', next ? 'false' : 'true');
+			header.setAttr(
+				'aria-label',
+				`${next ? 'Expand' : 'Collapse'} ${column.label}`,
+			);
+			options.onToggleLane?.(column, next);
+			refreshToggleAll();
+		};
+		const flip = (): void => {
+			setCollapsed(!lane.hasClass('is-collapsed'));
+		};
+
+		header.addEventListener('click', (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			flip();
+		});
+		header.addEventListener('keydown', (event) => {
+			if (event.key !== 'Enter' && event.key !== ' ') return;
+			event.preventDefault();
+			event.stopPropagation();
+			flip();
+		});
+		lane.addEventListener('click', (event) => {
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			if (target.closest('.questline-board-lane-header')) return;
+			if (
+				target.closest(
+					'.questline-board-card, button, a, input, select, textarea',
+				)
+			) {
+				return;
+			}
+
+			flip();
 		});
 
 		const cards = lane.createDiv({ cls: 'questline-board-cards' });
@@ -217,4 +321,6 @@ export function renderBoard<T>(
 			options.renderCard(cards, item);
 		}
 	}
+
+	refreshToggleAll();
 }
