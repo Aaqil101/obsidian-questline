@@ -5,6 +5,13 @@ import type { JournalDates } from '../journal/dates';
 import type { QuestlineConfig } from '../settings/types';
 import { askCompletedDates } from './completedDatesModal';
 import { isoFromStored, todayIso } from './dates';
+import { isTimekeepInstalled } from '../timekeep/timekeep';
+import { defaultWorkDates, defaultWorkStart, readWorkBlock } from './work';
+import {
+	readWorkBody,
+	writeProjectWork,
+	writeProjectWorkStart,
+} from './workStorage';
 import { editFrontmatter, setFrontmatterKey } from './frontmatter';
 import {
 	applyLifecycleDates,
@@ -39,7 +46,7 @@ export async function decideParkedReason(
 	previousStatus: string | null,
 	nextStatus: string,
 ): Promise<ParkedDecision> {
-	if (!config.lifecycleDates || !config.promptParkedReason) {
+	if (!config.lifecycleDates) {
 		return { proceed: true, reason: null };
 	}
 
@@ -49,6 +56,11 @@ export async function decideParkedReason(
 
 	const kind = parkedKind(nextStatus, config);
 	if (!kind) return { proceed: true, reason: null };
+
+	// An on-hold reason is required, so it ignores the optional-prompt setting.
+	if (kind === 'waiting' && !config.promptParkedReason) {
+		return { proceed: true, reason: null };
+	}
 
 	const reason = await askParkedReason(app, projectName, kind);
 
@@ -70,20 +82,107 @@ export async function decideCompletedDates(
 	nextStatus: string,
 	started: string | null | undefined,
 	now: Date,
+	path?: string,
 ): Promise<LifecycleDateOverrides | null> {
 	if (!config.lifecycleDates) return {};
 	if (!sameStatus(nextStatus, config.completedStatus)) return {};
 	if (sameStatus(previousStatus, config.completedStatus)) return {};
 
 	const today = todayIso(now);
+	const timekeepInstalled = isTimekeepInstalled(app);
+	const workEnabled = config.useTimekeep && timekeepInstalled;
+
+	if (config.useTimekeep && !timekeepInstalled) {
+		new Notice(
+			'Timekeep work fields are off because Questline cannot find the Timekeep plugin.',
+		);
+	}
+
+	let work: ReturnType<typeof defaultWorkDates> | undefined;
+
+	if (workEnabled) {
+		work = defaultWorkDates('', null, started, today, now, true);
+
+		if (path) {
+			const file = app.vault.getAbstractFileByPath(path);
+
+			if (file instanceof TFile) {
+				try {
+					const body = await readWorkBody(app, path, config);
+					const frontmatter =
+						app.metadataCache.getFileCache(file)?.frontmatter;
+					work = defaultWorkDates(
+						body,
+						frontmatter,
+						started,
+						today,
+						now,
+						true,
+					);
+				} catch {
+					// Keep the lifecycle-date defaults when the note cannot be read.
+				}
+			}
+		}
+	}
+
 	const dates = await askCompletedDates(
 		app,
 		projectName,
 		isoFromStored(started) ?? today,
 		today,
+		work,
 	);
 
-	return dates;
+	return dates
+		? {
+				started: dates.started,
+				completed: dates.completed,
+				work: dates.work,
+			}
+		: null;
+}
+
+/**
+ * Capture the start of the work period when a project enters the started
+ * status. Existing start fields are left alone; completion fills the rest.
+ */
+export async function ensureWorkStart(
+	app: App,
+	file: TFile,
+	previousStatus: string | null,
+	nextStatus: string,
+	config: QuestlineConfig,
+	journal: JournalDates | undefined,
+	now: Date,
+): Promise<void> {
+	if (!config.useTimekeep || !isTimekeepInstalled(app)) return;
+	if (!sameStatus(nextStatus, config.startedStatus)) return;
+	if (sameStatus(previousStatus, nextStatus)) return;
+
+	try {
+		const body = await readWorkBody(app, file.path, config);
+		if (readWorkBlock(body)?.startDate) return;
+
+		const frontmatter =
+			app.metadataCache.getFileCache(file)?.frontmatter;
+		const start = defaultWorkStart(
+			body,
+			frontmatter,
+			todayIso(now),
+			now,
+			true,
+		);
+		await writeProjectWorkStart(
+			app,
+			file.path,
+			config,
+			start,
+			journal,
+		);
+	} catch {
+		// Work fields are optional; never block the status change.
+	}
 }
 
 /**
@@ -129,8 +228,36 @@ export async function applyProjectStatus(
 			);
 		});
 
+		await ensureWorkStart(
+			app,
+			file,
+			previousStatus,
+			nextStatus,
+			config,
+			journal,
+			now,
+		);
+
 		if (notify) {
 			new Notice(`Set ${file.basename} to ${nextStatus}.`);
+		}
+
+		if (dates.work) {
+			try {
+				await writeProjectWork(
+					app,
+					path,
+					config,
+					dates.work,
+					journal,
+				);
+			} catch {
+				if (notify) {
+					new Notice(
+						'Changed the status, but could not write its work period.',
+					);
+				}
+			}
 		}
 
 		try {

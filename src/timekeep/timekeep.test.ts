@@ -6,6 +6,8 @@ import {
 	sumTimekeepBlocks,
 	sumWorkHours,
 	TimekeepCache,
+	timekeepWindow,
+	timekeepWindowFromBody,
 	type TimekeepApi,
 } from './timekeep';
 
@@ -277,5 +279,66 @@ describe('Timekeep API', () => {
 	it('does not need Timekeep to be installed', () => {
 		expect(findTimekeepApi({ plugins: {} })).toBeNull();
 		expect(sumWorkHours(closed, { now }).hours).toBe(1.5);
+	});
+});
+
+describe('timekeepWindow', () => {
+	it('finds the earliest start and latest end across nested entries', () => {
+		const body = fence(
+			JSON.stringify({
+				entries: [
+					{
+						startTime: '2025-01-02T09:00:00.000Z',
+						endTime: '2025-01-02T10:00:00.000Z',
+						subEntries: null,
+					},
+					{
+						startTime: null,
+						endTime: null,
+						subEntries: [
+							{
+								startTime: '2025-01-01T10:00:00.000Z',
+								endTime: '2025-01-01T11:30:00.000Z',
+								subEntries: null,
+							},
+							{
+								startTime: '2025-01-03T10:00:00.000Z',
+								endTime: '2025-01-03T11:00:00.000Z',
+								subEntries: null,
+							},
+						],
+					},
+				],
+			}),
+		);
+
+		const window = timekeepWindowFromBody(body, now);
+
+		expect(window.start?.toISOString()).toBe(
+			'2025-01-01T10:00:00.000Z',
+		);
+		expect(window.end?.toISOString()).toBe('2025-01-03T11:00:00.000Z');
+	});
+
+	it('ends an open entry at now', () => {
+		const body = fence(
+			JSON.stringify({
+				entries: [
+					{
+						startTime: '2025-01-01T11:00:00.000Z',
+						endTime: null,
+						subEntries: null,
+					},
+				],
+			}),
+		);
+
+		expect(timekeepWindowFromBody(body, now).end?.toISOString()).toBe(
+			'2025-01-01T12:00:00.000Z',
+		);
+	});
+
+	it('returns nulls for empty blocks', () => {
+		expect(timekeepWindow([])).toEqual({ start: null, end: null });
 	});
 });

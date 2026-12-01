@@ -22,7 +22,8 @@ import { editFrontmatter } from './frontmatter';
 import { pickGoal } from './goalPicker';
 import { applyLifecycleDates } from './lifecycle';
 import { vaultPathExists } from './notes';
-import { logStatusChange } from './statusChange';
+import { ensureWorkStart, logStatusChange } from './statusChange';
+import { writeProjectWork } from './workStorage';
 
 function activeGoal(plugin: QuestlinePlugin): GoalNode | null {
 	const path = plugin.app.workspace.getActiveFile()?.path;
@@ -275,9 +276,36 @@ async function saveProjectEdit(
 				{
 					started: draft.startedDate,
 					completed: draft.completedDate,
+					work: draft.work,
 				},
 			);
 		});
+
+		await ensureWorkStart(
+			app,
+			file,
+			project.fields.status,
+			draft.status,
+			config,
+			journal,
+			now,
+		);
+
+		if (draft.work) {
+			try {
+				await writeProjectWork(
+					app,
+					project.path,
+					config,
+					draft.work,
+					journal,
+				);
+			} catch {
+				new Notice(
+					'Updated the project, but could not write its work period.',
+				);
+			}
+		}
 
 		try {
 			await logStatusChange(

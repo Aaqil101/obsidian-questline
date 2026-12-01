@@ -10,6 +10,7 @@ import type { QuestlineConfig } from '../settings/types';
 import { findFrontmatterKey, removeFrontmatterKey } from './frontmatter';
 import { parkedKind } from './lifecycle';
 import { authorField } from './authors';
+import type { WorkDates } from './work';
 import {
 	allocatePath,
 	noteLink,
@@ -33,6 +34,8 @@ export interface ProjectEditDraft {
 	/** ISO dates chosen when the project moves to the completed status. */
 	startedDate?: string;
 	completedDate?: string;
+	/** Work period captured from Timekeep and the completion prompt. */
+	work?: WorkDates;
 	author: string;
 	subtitle: string;
 }

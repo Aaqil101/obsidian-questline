@@ -3,6 +3,8 @@
  * repaints without scanning the vault.
  */
 import { parkedKind, type ParkedKind } from '../creation/lifecycle';
+import { statusLogPathFor } from '../creation/statusLog';
+import { readWorkBlock, type WorkBlockValues } from '../creation/work';
 import type { GoalNode, QuestlineIndex } from '../index/types';
 import type { TaskProgress } from '../progress/tasks';
 import type { QuestlineConfig } from '../settings/types';
@@ -67,6 +69,8 @@ export interface ProjectOverviewItem {
 	goals: ProjectGoalLink[];
 	/** Tracked hours, or null when Timekeep totals are turned off. */
 	hours: number | null;
+	/** Work-period fields from the hidden block, or null when absent. */
+	work: WorkBlockValues | null;
 }
 
 export interface OverviewStat {
@@ -295,6 +299,13 @@ export function projectOverviewItems(
 			counts: view.counts,
 			goals: view.goals,
 			hours: view.workHours,
+			work: readWorkBlock(
+				index.notes.get(
+					config.statusLogMode === 'file'
+						? statusLogPathFor(project.path)
+						: project.path,
+				)?.body ?? '',
+			),
 		};
 	});
 

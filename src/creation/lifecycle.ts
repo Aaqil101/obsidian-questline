@@ -9,6 +9,7 @@ import {
 	removeFrontmatterKey,
 	setFrontmatterKey,
 } from './frontmatter';
+import { type WorkDates } from './work';
 
 /** The parked statuses a project can carry a date and reason for. */
 export type ParkedKind = 'waiting' | 'on_hold';
@@ -29,6 +30,8 @@ export interface LifecycleSettings extends ParkedStatusSettings {
 export interface LifecycleDateOverrides {
 	started?: string;
 	completed?: string;
+	/** Work-period fields captured at completion; the caller writes the hidden block. */
+	work?: WorkDates;
 }
 
 export const STARTED_KEY = 'started';

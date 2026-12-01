@@ -397,8 +397,31 @@ describe('projectOverviewItems', () => {
 		expect(items.every((item) => item.hours === null)).toBe(true);
 	});
 
-	it('carries the subtitle and authors', () => {
-		const node = project(
+	it('carries the hidden work period', () => {
+		const node = project('projects/Worked.md', 'Worked', 'Completed', null);
+		const body = [
+			'%% questline:work',
+			'work_start_date:: 2026-06-08',
+			'work_end_date:: 2026-06-09',
+			'work_days:: 2',
+			'work_time:: 7.5',
+			'%%',
+		].join('\n');
+		const [item] = projectOverviewItems(
+			indexOf([], [node], [snapshot(node.path, [], body)]),
+			DEFAULT_CONFIG,
+			NOW,
+		);
+
+		expect(item?.work).toMatchObject({
+			startDate: '2026-06-08',
+			endDate: '2026-06-09',
+			days: 2,
+			hours: 7.5,
+		});
+	});
+
+	it('carries the subtitle and authors', () => {		const node = project(
 			'projects/Extra.md',
 			'Extra',
 			'In Progress',
@@ -432,6 +455,7 @@ describe('inProgressProjects', () => {
 		counts: { completed: 0, total: 0, percent: 0 },
 		goals: [],
 		hours: null,
+		work: null,
 	});
 
 	it('matches the status case-insensitively and keeps order', () => {

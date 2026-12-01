@@ -20,6 +20,7 @@ function item(
 		counts: { completed: 0, total: 0, percent: 0 },
 		goals: [],
 		hours: null,
+		work: null,
 	};
 }
 

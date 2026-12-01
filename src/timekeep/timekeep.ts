@@ -168,6 +168,58 @@ export function sumTimekeepBlocks(
 	};
 }
 
+export interface TimekeepWindow {
+	/** Earliest leaf start time, or null when no entry has one. */
+	start: Date | null;
+	/** Latest leaf end time, or null when no entry has one. */
+	end: Date | null;
+}
+
+function leafWindow(
+	entries: readonly TimekeepEntry[],
+	now: Date,
+	window: { start: Date | null; end: Date | null },
+): void {
+	for (const entry of entries) {
+		if (entry.subEntries !== null) {
+			leafWindow(entry.subEntries, now, window);
+			continue;
+		}
+
+		if (entry.startTime === null) continue;
+
+		const start = parseTimestamp(entry.startTime);
+		if (!start) continue;
+
+		const parsedEnd =
+			entry.endTime === null ? now : parseTimestamp(entry.endTime);
+		if (!parsedEnd) continue;
+
+		const end = parsedEnd < start ? start : parsedEnd;
+		if (!window.start || start < window.start) window.start = start;
+		if (!window.end || end > window.end) window.end = end;
+	}
+}
+
+/** The earliest start and latest end across every leaf Timekeep entry. */
+export function timekeepWindow(
+	blocks: readonly TimekeepBlock[],
+	now: Date = new Date(),
+): TimekeepWindow {
+	const window: TimekeepWindow = { start: null, end: null };
+	for (const block of blocks) leafWindow(block.entries, now, window);
+
+	return window;
+}
+
+/** The same window from a note body. */
+export function timekeepWindowFromBody(
+	body: string,
+	now: Date = new Date(),
+): TimekeepWindow {
+	return timekeepWindow(extractTimekeepBlocks(body), now);
+}
+
 function apiShape(value: unknown): TimekeepApi | null {
 	if (!isRecord(value)) return null;
 
