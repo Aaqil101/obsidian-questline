@@ -9,8 +9,6 @@ import {
 } from 'obsidian';
 import type { GoalNode, ProjectNode } from '../index/types';
 import type { QuestlineConfig } from '../settings/types';
-import { askCompletedDates } from './completedDatesModal';
-import { isoFromStored, todayIso } from './dates';
 import {
 	projectEditDraft,
 	projectGoalLink,
@@ -18,6 +16,7 @@ import {
 } from './edit';
 import { GoalPicker } from './goalPicker';
 import { parkedKind, sameStatus } from './lifecycle';
+import { decideCompletedDates } from './statusChange';
 import { ValueSuggest } from './suggest';
 import { validateProjectEdit } from './validate';
 
@@ -78,7 +77,7 @@ export class EditProjectModal extends Modal {
 			reasonSetting.setDesc(
 				waiting
 					? 'Optional. Stored as waiting_for; add lines with the return key.'
-					: 'Optional. Stored as on_hold_reason; add lines with the return key.',
+					: 'Required. Stored as on_hold_reason; add lines with the return key.',
 			);
 		};
 
@@ -244,23 +243,40 @@ export class EditProjectModal extends Modal {
 			return;
 		}
 
+		if (
+			this.config.lifecycleDates &&
+			sameStatus(status, this.config.onHoldStatus) &&
+			!draft.statusReason.trim()
+		) {
+			new Notice(
+				'Enter a reason before putting the project on hold.',
+			);
+			inputs.statusReason?.inputEl.focus();
+
+			return;
+		}
+
 		const previous = this.project.fields.status;
 		if (
 			this.config.lifecycleDates &&
 			sameStatus(status, this.config.completedStatus) &&
 			!sameStatus(previous, this.config.completedStatus)
 		) {
-			const today = todayIso();
-			const dates = await askCompletedDates(
+			const details = await decideCompletedDates(
 				this.app,
 				draft.title.trim() || this.project.name,
-				isoFromStored(this.project.fields.started) ?? today,
-				today,
+				this.config,
+				previous,
+				status,
+				this.project.fields.started,
+				new Date(),
+				this.project.path,
 			);
-			if (!dates) return;
+			if (!details) return;
 
-			draft.startedDate = dates.started;
-			draft.completedDate = dates.completed;
+			draft.startedDate = details.started;
+			draft.completedDate = details.completed;
+			draft.work = details.work;
 		}
 
 		this.close();

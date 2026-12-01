@@ -1,6 +1,7 @@
 /** Ask for the reason a project is being parked. */
 import {
 	Modal,
+	Notice,
 	Setting,
 	type App,
 	type TextAreaComponent,
@@ -48,7 +49,9 @@ class ParkedReasonModal extends Modal {
 		const reasonSetting = new Setting(contentEl)
 			.setName(waiting ? 'Waiting for' : 'Reason')
 			.setDesc(
-				'Optional. Add lines with the return key; multiple lines are saved as a list.',
+				waiting
+					? 'Optional. Add lines with the return key; multiple lines are saved as a list.'
+					: 'Required. Add lines with the return key; multiple lines are saved as a list.',
 			)
 			.addTextArea((text) => {
 				this.input = text;
@@ -67,7 +70,7 @@ class ParkedReasonModal extends Modal {
 					}
 
 					event.preventDefault();
-					this.finish(this.value());
+					this.submit();
 				});
 				text.inputEl.focus();
 			});
@@ -81,7 +84,7 @@ class ParkedReasonModal extends Modal {
 				button
 					.setButtonText('Save')
 					.setCta()
-					.onClick(() => this.finish(this.value())),
+					.onClick(() => this.submit()),
 			);
 	}
 
@@ -91,6 +94,19 @@ class ParkedReasonModal extends Modal {
 
 		this.settled = true;
 		this.resolve(null);
+	}
+
+	private submit(): void {
+		const value = this.value().trim();
+
+		if (this.kind === 'on_hold' && !value) {
+			new Notice('Enter a reason before putting the project on hold.');
+			this.input?.inputEl.focus();
+
+			return;
+		}
+
+		this.finish(value);
 	}
 
 	private value(): string {

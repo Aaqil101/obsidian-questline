@@ -206,7 +206,7 @@ export function timeGroup(host: SettingsHost): SettingDefinitionGroup {
 			),
 			renderRow(
 				'Ask for a reason when parking',
-				'Ask what a project is waiting for, or why it is on hold.',
+				'Ask what a project is waiting for. On-hold reasons are always required.',
 				(setting) => {
 					setting.addToggle((toggle) =>
 						toggle
@@ -221,8 +221,8 @@ export function timeGroup(host: SettingsHost): SettingDefinitionGroup {
 				() => plugin.settings.lifecycleDates,
 			),
 			renderRow(
-				'Status log location',
-				'Keep the history in the project note or in a sibling Markdown file.',
+				'History and work location',
+				'Keep status history and work fields in the project note or together in a sibling Markdown file.',
 				(setting) => {
 					setting.addDropdown((dropdown) =>
 						dropdown
