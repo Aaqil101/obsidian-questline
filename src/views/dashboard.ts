@@ -2277,7 +2277,6 @@ export class QuestlineDashboardView extends ItemView {
 			attr: {
 				tabindex: '-1',
 				role: 'button',
-				'aria-label': `Goal ${goal.name}. Enter opens the note, Space opens Move to.`,
 				'data-board-path': goal.path,
 			},
 		});
@@ -3691,10 +3690,6 @@ export class QuestlineDashboardView extends ItemView {
 		if (draggable) {
 			card.setAttr('tabindex', '-1');
 			card.setAttr('role', 'button');
-			card.setAttr(
-				'aria-label',
-				`Project ${project.name}. Enter opens the note, Space opens Move to.`,
-			);
 			card.setAttr('data-board-path', project.path);
 		}
 		if (interactive) {
