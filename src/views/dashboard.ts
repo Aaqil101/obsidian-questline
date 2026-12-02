@@ -3587,16 +3587,16 @@ export class QuestlineDashboardView extends ItemView {
 			'questline-parked-name',
 		);
 		name.setText(project.name);
-		main.createSpan({
-			cls: 'questline-parked-age',
-			text: parkedAgeText(parked),
-		});
 		if (parked.stale) {
 			main.createSpan({
 				cls: 'questline-parked-stale',
 				text: 'Stale',
 			});
 		}
+		card.createSpan({
+			cls: 'questline-parked-age',
+			text: parkedAgeText(parked),
+		});
 
 		if (parked.reason) {
 			card.createDiv({

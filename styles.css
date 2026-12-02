@@ -2532,10 +2532,10 @@
 
 .questline-parked-name {
 	font-weight: 600;
+	overflow-wrap: anywhere;
 }
 
 .questline-parked-age {
-	margin-left: auto;
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
 }
