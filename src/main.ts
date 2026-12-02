@@ -249,7 +249,14 @@ export default class QuestlinePlugin extends Plugin {
 			this.questline.scheduleRefresh();
 		};
 
-		this.registerEvent(this.app.metadataCache.on('changed', refresh));
+		this.registerEvent(
+			this.app.metadataCache.on('changed', (file) => {
+				// A same-millisecond edit can keep the cached mtime, so
+				// forget the note and let the next rebuild read it again.
+				this.questline.forget(file.path);
+				refresh();
+			}),
+		);
 		this.registerEvent(
 			this.app.metadataCache.on('deleted', (file) => {
 				this.questline.forget(file.path);
