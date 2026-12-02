@@ -2241,7 +2241,12 @@ export class QuestlineDashboardView extends ItemView {
 		);
 
 		renderBoard(containerEl, columns, {
-			laneClass: (column) => categoryClass(column.value),
+			laneClass: (column) =>
+				column.value === null
+					? 'questline-dashboard-cat-none'
+					: `questline-dashboard-cat-${
+							columns.indexOf(column) % CATEGORY_COLORS
+						}`,
 			emptyText: 'No goals',
 			direction: config.boardDirection,
 			isLaneCollapsed: (column) =>
