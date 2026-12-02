@@ -764,8 +764,10 @@
 	cursor: pointer;
 }
 
-.questline-dashboard-card:not(.is-static):hover {
-	background-color: var(--background-secondary-alt);
+.questline-dashboard-card:not(.is-static):hover,
+.questline-goals-board-card:hover {
+	border-color: var(--background-modifier-border-hover);
+	box-shadow: var(--shadow-s);
 }
 
 .questline-dashboard-card:not(.questline-dashboard-project-card)
@@ -2262,10 +2264,6 @@
 
 .questline-goals-board-card.internal-link {
 	text-decoration: none;
-}
-
-.questline-goals-board-card:hover {
-	background-color: var(--background-secondary-alt);
 }
 
 .questline-goals-board-card.is-archived {
