@@ -247,7 +247,9 @@ export function renderBoard<T>(
 			attr: { 'data-lane': column.value ?? '' },
 		});
 		if (column.value === null) lane.setAttr('data-lane-none', 'true');
-		const collapsed = options.isLaneCollapsed?.(column) ?? false;
+		const collapsed =
+			column.items.length === 0 ||
+			(options.isLaneCollapsed?.(column) ?? false);
 		if (collapsed) lane.addClass('is-collapsed');
 
 		const header = lane.createDiv({
