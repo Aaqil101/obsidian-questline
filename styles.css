@@ -1543,6 +1543,26 @@
 
 .questline-dashboard-timeline-card.internal-link:hover {
 	text-decoration: none;
+	background-color: var(--background-secondary);
+	box-shadow: none;
+	color: var(--text-normal);
+}
+
+.questline-dashboard-timeline-date:hover,
+.questline-dashboard-timeline-date:hover .questline-dashboard-timeline-date-month,
+.questline-dashboard-timeline-date:hover .questline-dashboard-timeline-date-day,
+.questline-dashboard-timeline-date:hover .questline-dashboard-timeline-date-relative {
+	color: var(--link-color-hover, var(--text-accent));
+}
+
+.questline-dashboard-timeline-date:hover {
+	text-decoration: underline;
+}
+
+.questline-dashboard-timeline-card-body:hover
+	.questline-dashboard-timeline-card-title {
+	color: var(--link-color-hover, var(--text-accent));
+	text-decoration: underline;
 }
 
 .questline-dashboard-timeline-date {
